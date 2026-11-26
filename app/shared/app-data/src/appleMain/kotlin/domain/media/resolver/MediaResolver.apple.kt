@@ -15,10 +15,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.media.player.data.MediaDataProvider
+import me.him188.ani.app.domain.mediasource.web.WebCaptchaCoordinator
 import me.him188.ani.app.platform.Context
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.matcher.MediaSourceWebVideoMatcherLoader
@@ -49,12 +51,15 @@ import platform.WebKit.WKUserScriptInjectionTime
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebpagePreferences
+import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
+import kotlin.coroutines.resume
 
 class IosWebMediaResolver(
     private val matcherLoader: MediaSourceWebVideoMatcherLoader,
     private val iosContext: Context,
     private val settingsRepository: SettingsRepository,
+    private val webCaptchaCoordinator: WebCaptchaCoordinator,
 ) : MediaResolver {
     private companion object {
         private val logger = logger<IosWebMediaResolver>()
@@ -72,7 +77,6 @@ class IosWebMediaResolver(
         if (!supports(media)) throw UnsupportedMediaException(media)
 
         val resolverSettings = settingsRepository.videoResolverSettings.flow.first()
-        val extractor = IosWebViewVideoExtractor(resolverSettings.effectiveResourceExtractionTimeoutMillis)
         // Gather all matchers: from the media source + from the classpath
         val matchersFromMediaSource = matcherLoader.loadMatchers(media.mediaSourceId)
 
@@ -92,11 +96,11 @@ class IosWebMediaResolver(
         val config = allMatchers.fold(WebViewConfig.Empty) { acc, matcher ->
             matcher.patchConfig(acc)
         }
-        logger.info { "Final config: $config" }
 
         var video: WebVideo? = null
-        withContext(Dispatchers.Default) {
-            withContext(Dispatchers.Main) { extractor }.getVideoResourceUrl(
+        withContext(Dispatchers.Main) {
+            val extractor = webCaptchaCoordinator.createVideoExtractor(media.mediaSourceId, null, resolverSettings)
+            extractor.getVideoResourceUrl(
                 context = this@IosWebMediaResolver.iosContext,
                 pageUrl = media.download.uri,
                 config = config,
@@ -130,16 +134,11 @@ class IosWebMediaResolver(
  */
 class IosWebViewVideoExtractor(
     private val timeoutMillis: Long = WebViewVideoExtractor.DEFAULT_TIMEOUT,
+    private val findVerifiedDataStore: (pageUrl: String) -> WKWebsiteDataStore? = { null },
 ) : WebViewVideoExtractor {
     private companion object {
         private val logger = logger<IosWebViewVideoExtractor>()
     }
-
-    // Hold strong reference
-    private lateinit var aniInterceptContentController: WKUserContentController
-    private lateinit var webView: WKWebView
-
-    private var currentHandler: Handler? = null
 
     @OptIn(DelicateCoroutinesApi::class)
     override suspend fun getVideoResourceUrl(
@@ -148,37 +147,33 @@ class IosWebViewVideoExtractor(
         config: WebViewConfig,
         resourceMatcher: (String) -> WebViewVideoExtractor.Instruction
     ): WebResource? = withContext(Dispatchers.Main) {
-        initWebView()
-
-        // Create a new handler for each request to avoid re-entrancy issues
-        val handler = Handler(pageUrl, config, resourceMatcher)
-        currentHandler = handler
-        handler.run()
+        val store = findVerifiedDataStore(pageUrl)
+        val webView = createWebView(store)
+        val controller = webView.configuration.userContentController
+        val handler = Handler(pageUrl, config, resourceMatcher, webView, store)
+        controller.addScriptMessageHandler(
+            object : NSObject(), WKScriptMessageHandlerProtocol {
+                override fun userContentController(
+                    userContentController: WKUserContentController,
+                    didReceiveScriptMessage: WKScriptMessage,
+                ) {
+                    handler.handleInterceptedUrl(didReceiveScriptMessage.body.toString())
+                }
+            },
+            name = "AniIntercept",
+        )
+        try {
+            handler.run()
+        } finally {
+            // WebKit retains its message handler until it is removed.
+            controller.removeScriptMessageHandlerForName("AniIntercept")
+        }
     }
 
     // Must be on Main thread
     @OptIn(ExperimentalForeignApi::class)
-    private fun initWebView() {
-        if (::webView.isInitialized) {
-            return
-        }
-
-        aniInterceptContentController = WKUserContentController().apply {
-            // Add the message handler for "AniIntercept"
-            addScriptMessageHandler(
-                object : NSObject(), WKScriptMessageHandlerProtocol {
-                    override fun userContentController(
-                        userContentController: WKUserContentController,
-                        didReceiveScriptMessage: WKScriptMessage
-                    ) {
-                        val body = didReceiveScriptMessage.body.toString()
-                        logger.info { "JS -> Native: $body" }
-                        currentHandler?.handleInterceptedUrl(body)
-                    }
-                },
-                name = "AniIntercept",
-            )
-
+    private fun createWebView(verifiedDataStore: WKWebsiteDataStore?): WKWebView {
+        val aniInterceptContentController = WKUserContentController().apply {
             // Insert a small test to ensure the script actually runs
             val injectionScript = """
             console.log("[AniIntercept] Script injected at documentStart.");
@@ -219,9 +214,10 @@ class IosWebViewVideoExtractor(
             )
         }
 
-        webView = WKWebView(
+        return WKWebView(
             frame = CGRectMake(0.0, 0.0, 1000.0, 1000.0),
             configuration = WKWebViewConfiguration().apply {
+                verifiedDataStore?.let { websiteDataStore = it }
                 allowsInlineMediaPlayback = true
                 mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone
                 preferences.javaScriptCanOpenWindowsAutomatically = true
@@ -241,19 +237,23 @@ class IosWebViewVideoExtractor(
         private val pageUrl: String,
         private val config: WebViewConfig,
         private val resourceMatcher: (String) -> WebViewVideoExtractor.Instruction,
+        private val webView: WKWebView,
+        private val verifiedDataStore: WKWebsiteDataStore?,
     ) {
         private val deferred = CompletableDeferred<WebResource>()
 
         suspend fun run(): WebResource? {
             logger.info { "Starting webview for $pageUrl" }
-            webView.setCustomUserAgent(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                        "Chrome/58.0.3029.110 Safari/537.3",
-            )
+            if (verifiedDataStore == null) {
+                webView.setCustomUserAgent(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                            "Chrome/58.0.3029.110 Safari/537.3",
+                )
+            }
 
             try {
                 // Set cookies from config
-                setCookiesFor(pageUrl, config.cookies)
+                setCookiesFor(pageUrl, config.cookies, verifiedDataStore)
 
                 // Set up the WKNavigationDelegate to intercept main-frame navigations
                 webView.navigationDelegate = navDelegate
@@ -270,7 +270,6 @@ class IosWebViewVideoExtractor(
                 webView.stopLoading()
                 webView.loadHTMLString("", baseURL = null)
                 webView.navigationDelegate = null
-                // Remove the injected script so subsequent calls can re-inject if needed.
             }
         }
 
@@ -361,20 +360,17 @@ class IosWebViewVideoExtractor(
         }
     }
 
-    /**
-     * In iOS, you typically set cookies via NSHTTPCookieStorage / WKWebsiteDataStore.
-     */
-    private fun setCookiesFor(url: String, cookies: List<String>) {
-        val nsCookieStorage = NSHTTPCookieStorage.sharedHTTPCookieStorage
+    private suspend fun setCookiesFor(url: String, cookies: List<String>, verifiedDataStore: WKWebsiteDataStore?) {
         cookies.forEach { cookieString ->
-            val cookieMap = NSHTTPCookie.cookiesWithResponseHeaderFields(
+            val cookie = NSHTTPCookie.cookiesWithResponseHeaderFields(
                 mapOf("Set-Cookie" to cookieString),
                 NSURL(string = url),
-            ).firstOrNull()?.let { it as? NSHTTPCookie }?.properties
-            if (cookieMap != null) {
-                val newCookie = NSHTTPCookie.cookieWithProperties(cookieMap)
-                if (newCookie != null) {
-                    nsCookieStorage.setCookie(newCookie)
+            ).firstOrNull() as? NSHTTPCookie ?: return@forEach
+            if (verifiedDataStore == null) {
+                NSHTTPCookieStorage.sharedHTTPCookieStorage.setCookie(cookie)
+            } else {
+                suspendCancellableCoroutine<Unit> { continuation ->
+                    verifiedDataStore.httpCookieStore.setCookie(cookie) { continuation.resume(Unit) }
                 }
             }
         }

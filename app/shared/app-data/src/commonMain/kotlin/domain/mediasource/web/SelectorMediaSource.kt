@@ -61,6 +61,7 @@ import me.him188.ani.utils.platform.currentTimeMillis
 import me.him188.ani.utils.xml.Document
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 
 @Suppress("unused") // bug
@@ -269,31 +270,8 @@ class SelectorMediaSource(
             return result
         }
 
-        suspend fun loadSubjectDocument(pageUrl: String): Document? {
-            return webCaptchaCoordinator
-                .loadPageInSolvedSession(mediaSourceId, pageUrl)
-                ?.let { parseDocument(it.finalUrl, it.html) }
-                ?: searchEpisodes(pageUrl)
-        }
-
-        suspend fun solveCaptchaOrThrow(
-            pageUrl: String,
-            kind: WebCaptchaKind,
-            interactive: Boolean,
-            searchProbe: WebCaptchaSearchProbe? = null,
-        ) {
-            val request = WebCaptchaRequest(
-                mediaSourceId = mediaSourceId,
-                pageUrl = pageUrl,
-                kind = kind,
-                searchProbe = searchProbe,
-            )
-            val result = if (interactive) {
-                webCaptchaCoordinator.solveInteractively(request)
-            } else {
-                webCaptchaCoordinator.tryAutoSolve(request)
-            }
-            when (result) {
+        suspend fun solveCaptchaOrThrow(request: WebCaptchaRequest) {
+            when (val result = webCaptchaCoordinator.tryAutoSolve(request)) {
                 is WebCaptchaSolveResult.Solved -> {
                     storeCaptchaCookies(client, request.pageUrl, result.cookies)
                     if (result.finalUrl != request.pageUrl) {
@@ -307,17 +285,30 @@ class SelectorMediaSource(
             }
         }
 
+        suspend fun loadSubjectDocument(pageUrl: String, retryChallenge: Boolean = true): Document? {
+            return try {
+                webCaptchaCoordinator.loadPageInSolvedSession(mediaSourceId, pageUrl)
+                    ?.let { parseDocument(it.finalUrl, it.html) }
+                    ?: searchEpisodes(pageUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The HTTP engine may wrap this exception. Parsing a WebView page throws it directly.
+                val captcha = generateSequence<Throwable>(e) { it.cause }
+                    .filterIsInstance<WebPageCaptchaException>().firstOrNull() ?: return null
+                val request = WebCaptchaRequest(mediaSourceId, captcha.url, captcha.kind)
+                if (!retryChallenge) throw CaptchaRequiredException(request)
+                solveCaptchaOrThrow(request)
+                loadSubjectDocument(pageUrl, retryChallenge = false)
+            }
+        }
+
         var blockedSubjectSearchRequest: WebCaptchaRequest? = null
         var subjectResult = searchSubjectsWithCooldownRetry()
         val subjectCaptchaKind = subjectResult.captchaKind
         if (subjectCaptchaKind != null) {
             blockedSubjectSearchRequest = buildSearchCaptchaRequest(subjectResult.url.toString(), subjectCaptchaKind)
-            solveCaptchaOrThrow(
-                subjectResult.url.toString(),
-                subjectCaptchaKind,
-                interactive = false,
-                searchProbe = WebCaptchaSearchProbe(searchConfig),
-            )
+            solveCaptchaOrThrow(blockedSubjectSearchRequest)
             delayUntilNextAllowedSearch()
             subjectResult = searchSubjectsWithCooldownRetry()
             subjectResult.captchaKind?.let {
@@ -349,16 +340,14 @@ class SelectorMediaSource(
                         }
                     }
 
+                var blockedDetail: CaptchaRequiredException? = null
                 for (subjectInfo in subjects) {
-                    val episodeDocument = kotlin.runCatching { loadSubjectDocument(subjectInfo.fullUrl) }
-                        .recoverCatching { throwable ->
-                            if (throwable is WebPageCaptchaException) {
-                                solveCaptchaOrThrow(throwable.url, throwable.kind, interactive = false)
-                                loadSubjectDocument(subjectInfo.fullUrl)
-                            } else {
-                                throw throwable
-                            }
-                        }.getOrNull() ?: continue
+                    val episodeDocument = try {
+                        loadSubjectDocument(subjectInfo.fullUrl)
+                    } catch (e: CaptchaRequiredException) {
+                        if (blockedDetail == null) blockedDetail = e
+                        continue
+                    } ?: continue
                     val episodes =
                         selectEpisodes(episodeDocument, subjectInfo.fullUrl, searchConfig)?.episodes ?: continue
                     repository.addCache(mediaSourceId, query.subjectName, subjectInfo, episodes)
@@ -372,6 +361,7 @@ class SelectorMediaSource(
                         ).filteredList,
                     )
                 }
+                if (isEmpty() && blockedDetail != null) throw blockedDetail
             }
         }
     }

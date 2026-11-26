@@ -11,6 +11,8 @@ package me.him188.ani.app.domain.mediasource.web
 
 import androidx.compose.runtime.Composable
 import io.ktor.http.Url
+import me.him188.ani.app.data.models.preference.ProxyConfig
+import me.him188.ani.app.data.models.preference.VideoResolverSettings
 import me.him188.ani.app.domain.media.resolver.WebResource
 import me.him188.ani.app.domain.media.resolver.WebViewVideoExtractor
 import me.him188.ani.utils.xml.Document
@@ -61,6 +63,12 @@ sealed interface WebCaptchaSolveResult {
 }
 
 interface WebCaptchaCoordinator {
+    fun createVideoExtractor(
+        mediaSourceId: String,
+        proxyConfig: ProxyConfig?,
+        settings: VideoResolverSettings,
+    ): WebViewVideoExtractor = WebViewVideoExtractor(proxyConfig, settings)
+
     @Composable
     fun ComposeContent() {
     }

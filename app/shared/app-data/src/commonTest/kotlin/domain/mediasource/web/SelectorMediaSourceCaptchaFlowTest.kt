@@ -24,6 +24,7 @@ import me.him188.ani.app.data.persistent.database.dao.WebSearchSubjectInfoAndEpi
 import me.him188.ani.app.data.persistent.database.dao.WebSearchSubjectInfoDao
 import me.him188.ani.app.data.persistent.database.dao.WebSearchSubjectInfoEntity
 import me.him188.ani.app.data.repository.media.SelectorMediaSourceEpisodeCacheRepository
+import me.him188.ani.app.domain.mediasource.web.format.SelectorChannelFormatNoChannel
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.datasources.api.source.MediaSourceConfig
@@ -32,6 +33,7 @@ import me.him188.ani.utils.ktor.asScopedHttpClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration
 
 class SelectorMediaSourceCaptchaFlowTest {
     @Test
@@ -42,7 +44,82 @@ class SelectorMediaSourceCaptchaFlowTest {
                 html = "<html><body><h1>home</h1></body></html>",
             ),
         )
-        val source = SelectorMediaSource(
+        val source = createSource(
+            coordinator,
+            MockEngine {
+                respond(
+                    content = "<html><body>Forbidden</body></html>",
+                    status = HttpStatusCode.Forbidden,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()),
+                )
+            },
+        )
+
+        val exception = assertFailsWith<CaptchaRequiredException> {
+            source.fetch(frierenEpisode).results.toList()
+        }
+
+        assertEquals(WebCaptchaKind.Unknown, exception.request.kind)
+        assertEquals("https://example.com/", exception.request.pageUrl)
+        assertEquals(1, coordinator.autoSolveCount)
+    }
+
+    @Test
+    fun `a blocked detail page requests verification even though the search succeeded`() = runTest {
+        val source = createSource(NoopWebCaptchaCoordinator, detailPages(includeAccessibleSubject = false))
+
+        val exception = assertFailsWith<CaptchaRequiredException> { source.fetch(frierenEpisode).results.toList() }
+        assertEquals(
+            WebCaptchaRequest("source-1", "https://example.com/detail/1", WebCaptchaKind.Unknown),
+            exception.request,
+        )
+    }
+
+    @Test
+    fun `a detail page that still needs verification after retry is reported to the user`() = runTest {
+        val detailUrl = "https://example.com/detail/1"
+        val coordinator = FakeWebCaptchaCoordinator(
+            WebCaptchaLoadedPage(detailUrl, """<html><body><div class="cf-turnstile"></div></body></html>"""),
+        )
+        val source = createSource(coordinator, detailPages(includeAccessibleSubject = false))
+
+        val exception = assertFailsWith<CaptchaRequiredException> { source.fetch(frierenEpisode).results.toList() }
+        assertEquals(WebCaptchaRequest("source-1", detailUrl, WebCaptchaKind.CloudflareTurnstile), exception.request)
+        assertEquals(1, coordinator.autoSolveCount)
+    }
+
+    @Test
+    fun `an accessible episode is returned even when another matching detail page requires verification`() = runTest {
+        val source = createSource(NoopWebCaptchaCoordinator, detailPages(includeAccessibleSubject = true))
+
+        val match = source.fetch(frierenEpisode).results.toList().single()
+        assertEquals("https://example.com/watch/1", match.media.originalUrl)
+    }
+
+    private fun detailPages(includeAccessibleSubject: Boolean) = MockEngine { request ->
+        when (request.url.encodedPath) {
+            "/search/Frieren" -> {
+                val accessible = if (includeAccessibleSubject) """<a href="/detail/2">Frieren</a>""" else ""
+                respond("""<div class="video-info-header"><a href="/detail/1">Frieren</a>$accessible</div>""")
+            }
+            "/detail/1" -> respond("Forbidden", status = HttpStatusCode.Forbidden)
+            "/detail/2" -> respond("""<a class="episode" href="https://example.com/watch/1">第1集</a>""")
+            else -> error("Unexpected request: ${request.url}")
+        }
+    }
+
+    private val frierenEpisode = MediaFetchRequest(
+        subjectId = "subject-1",
+        episodeId = "episode-1",
+        subjectNameCN = "Frieren",
+        subjectNames = listOf("Frieren"),
+        episodeSort = EpisodeSort(1),
+        episodeName = "Episode 1",
+        episodeEp = EpisodeSort(1),
+    )
+
+    private fun createSource(coordinator: WebCaptchaCoordinator, engine: MockEngine): SelectorMediaSource {
+        return SelectorMediaSource(
             mediaSourceId = "source-1",
             config = MediaSourceConfig(
                 serializedArguments = MediaSourceConfig.serializeArguments(
@@ -53,6 +130,10 @@ class SelectorMediaSourceCaptchaFlowTest {
                         iconUrl = "",
                         searchConfig = SelectorSearchConfig(
                             searchUrl = "https://example.com/search/{keyword}",
+                            requestInterval = Duration.ZERO,
+                            selectorChannelFormatNoChannel = SelectorChannelFormatNoChannel.Config(
+                                selectEpisodes = "a.episode",
+                            ),
                         ),
                     ),
                 ),
@@ -61,35 +142,9 @@ class SelectorMediaSourceCaptchaFlowTest {
                 webSubjectInfoDao = NoopWebSearchSubjectInfoDao,
                 webEpisodeInfoDao = NoopWebSearchEpisodeInfoDao,
             ),
-            client = HttpClient(
-                MockEngine {
-                    respond(
-                        content = "<html><body>Forbidden</body></html>",
-                        status = HttpStatusCode.Forbidden,
-                        headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()),
-                    )
-                },
-            ).asScopedHttpClient(),
+            client = HttpClient(engine).asScopedHttpClient(),
             webCaptchaCoordinator = coordinator,
         )
-
-        val exception = assertFailsWith<CaptchaRequiredException> {
-            source.fetch(
-                MediaFetchRequest(
-                    subjectId = "subject-1",
-                    episodeId = "episode-1",
-                    subjectNameCN = "Frieren",
-                    subjectNames = listOf("Frieren"),
-                    episodeSort = EpisodeSort(1),
-                    episodeName = "Episode 1",
-                    episodeEp = EpisodeSort(1),
-                ),
-            ).results.toList()
-        }
-
-        assertEquals(WebCaptchaKind.Unknown, exception.request.kind)
-        assertEquals("https://example.com/", exception.request.pageUrl)
-        assertEquals(1, coordinator.autoSolveCount)
     }
 
     private class FakeWebCaptchaCoordinator(

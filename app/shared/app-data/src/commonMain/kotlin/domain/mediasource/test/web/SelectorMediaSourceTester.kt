@@ -266,22 +266,14 @@ class SelectorMediaSourceTester(
                 ?.let { engine.parseDocument(it.finalUrl, it.html) }
                 ?: try {
                     engine.searchEpisodes(subjectDetailsPageUrl)
-                } catch (e: Throwable) {
-                    val captchaRequest = findCaptchaRequest(e, subjectDetailsPageUrl)
-                    if (captchaRequest != null) {
-                        when (webCaptchaCoordinator.tryAutoSolve(captchaRequest)) {
-                            is WebCaptchaSolveResult.Solved -> {
-                                hasCaptchaSessionFlow.value = true
-                                webCaptchaCoordinator
-                                    .loadPageInSolvedSession(mediaSourceId, subjectDetailsPageUrl)
-                                    ?.let { engine.parseDocument(it.finalUrl, it.html) }
-                                    ?: throw e
-                            }
-
-                            else -> throw e
-                        }
-                    }
+                } catch (e: CancellationException) {
                     throw e
+                } catch (e: Exception) {
+                    val request = findCaptchaRequest(e, subjectDetailsPageUrl) ?: throw e
+                    if (webCaptchaCoordinator.tryAutoSolve(request) !is WebCaptchaSolveResult.Solved) throw e
+                    hasCaptchaSessionFlow.value = true
+                    val page = webCaptchaCoordinator.loadPageInSolvedSession(mediaSourceId, subjectDetailsPageUrl) ?: throw e
+                    engine.parseDocument(page.finalUrl, page.html)
                 }
             Result.success(resolved)
         } catch (e: CancellationException) {

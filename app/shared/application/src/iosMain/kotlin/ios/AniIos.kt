@@ -55,7 +55,7 @@ import me.him188.ani.app.data.models.preference.PikPakConfig
 import me.him188.ani.torrent.pikpak.PikPakCredentials
 import me.him188.ani.torrent.pikpak.PikPakOfflineDownloadEngine
 import me.him188.ani.torrent.pikpak.PikPakSessionStoreAdapter
-import me.him188.ani.app.domain.mediasource.web.NoopWebCaptchaCoordinator
+import me.him188.ani.app.domain.mediasource.web.IosWebCaptchaCoordinator
 import me.him188.ani.app.domain.mediasource.web.WebCaptchaCoordinator
 import me.him188.ani.app.domain.torrent.DefaultTorrentManager
 import me.him188.ani.app.domain.torrent.TorrentManager
@@ -275,7 +275,7 @@ fun getIosModules(
         GrantedPermissionManager
     }
     single<BrowserNavigator> { IosBrowserNavigator() }
-    single<WebCaptchaCoordinator> { NoopWebCaptchaCoordinator }
+    single<WebCaptchaCoordinator> { IosWebCaptchaCoordinator() }
     single<TorrentManager> {
         DefaultTorrentManager.create(
             coroutineScope.coroutineContext,
@@ -358,6 +358,7 @@ fun getIosModules(
                         get<MediaSourceManager>().webVideoMatcherLoader,
                         context,
                         get<SettingsRepository>(),
+                        get<WebCaptchaCoordinator>(),
                     ),
                 ),
         )

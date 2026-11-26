@@ -32,7 +32,6 @@ import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
 import me.him188.ani.app.domain.foundation.get
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.media.fetch.updateMediaSourceArguments
-import me.him188.ani.app.domain.media.resolver.WebViewVideoExtractor
 import me.him188.ani.app.domain.mediasource.codec.MediaSourceCodecManager
 import me.him188.ani.app.domain.mediasource.web.DefaultSelectorMediaSourceEngine
 import me.him188.ani.app.domain.mediasource.web.SelectorMediaSourceArguments
@@ -75,6 +74,7 @@ class EditSelectorMediaSourceViewModel(
     val state: Flow<EditSelectorMediaSourcePageState> = this.instanceId.transformLatest { instanceId ->
         coroutineScope {
             val saveTasker = MonoTasker(this)
+            val testMediaSourceId = "selector-test:$instanceId"
             val arguments = mutableStateOf<ArgumentsType?>(null)
             val allowEdit = mutableStateOf(false)
             launch {
@@ -111,11 +111,11 @@ class EditSelectorMediaSourceViewModel(
                         proxyProvider.proxy,
                         settingsRepository.videoResolverSettings.flow.distinctUntilChanged(),
                     ) { proxySettings, videoResolverSettings ->
-                        WebViewVideoExtractor(proxySettings, videoResolverSettings)
+                        webCaptchaCoordinator.createVideoExtractor(testMediaSourceId, proxySettings, videoResolverSettings)
                     }.produceState(null, this),
                     codecManager = get<MediaSourceCodecManager>(),
                     webCaptchaCoordinator = webCaptchaCoordinator,
-                    testMediaSourceId = "selector-test:$instanceId",
+                    testMediaSourceId = testMediaSourceId,
                     backgroundScope = this,
                     context,
                     flowDispatcher = Dispatchers.Default,
