@@ -1,0 +1,64 @@
+name: iPhone IPA
+
+on:
+  push:
+    branches: [feature/ios-web-verification]
+    paths:
+      - .github/workflows/ios-ipa.yml
+      - app/**
+      - utils/**
+      - gradle/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure iOS build
+        run: |
+          xcodebuild -version
+          pod --version
+          cat > local.properties <<'EOF'
+          ani.enable.ios=true
+          ani.build.framework=true
+          ani.android.abis=arm64-v8a
+          EOF
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.workers.max=2
+          org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8
+          kotlin.daemon.jvmargs=-Xmx3g
+          EOF
+      - name: Prepare CocoaPods workspace
+        run: |
+          ./gradlew :app:shared:application:generateDummyFramework --no-configuration-cache
+          ./gradlew :app:ios:podInstall --no-configuration-cache
+      - name: Build iPhone IPA for sideloading
+        run: ./gradlew :app:ios:buildDebugIpa --no-configuration-cache --stacktrace
+      - name: Check IPA
+        run: |
+          ipa=app/ios/build/archives/debug/Animeko.ipa
+          unzip -tq "$ipa"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-check"
+          app="$RUNNER_TEMP/ipa-check/Payload/Animeko.app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          /usr/bin/lipo -verify_arch arm64 "$app/$exe"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Animeko-iPhone
+          path: app/ios/build/archives/debug/Animeko.ipa
+          if-no-files-found: error
+          compression-level: 0
