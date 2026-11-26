@@ -54,7 +54,7 @@ jobs:
           unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-check"
           app="$RUNNER_TEMP/ipa-check/Payload/Animeko.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
-          /usr/bin/lipo -verify_arch arm64 "$app/$exe"
+          /usr/bin/lipo "$app/$exe" -verify_arch arm64
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
       - uses: actions/upload-artifact@v4
         with:
