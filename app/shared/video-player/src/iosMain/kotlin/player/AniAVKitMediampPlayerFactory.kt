@@ -10,12 +10,15 @@ import org.openani.mediamp.MediampPlayerFactory
 import org.openani.mediamp.avkit.AVKitMediampPlayerFactory
 import kotlin.coroutines.CoroutineContext
 
-class AniAVKitMediampPlayerFactory : MediampPlayerFactory<AniAVKitMediampPlayer> {
+class AniAVKitMediampPlayerFactory(
+    private val createDecoder: () -> MkvDecoder,
+) : MediampPlayerFactory<AniAVKitMediampPlayer> {
     override val forClass = AniAVKitMediampPlayer::class
 
     override fun create(context: Any, parentCoroutineContext: CoroutineContext) =
         AniAVKitMediampPlayer(
             AVKitMediampPlayerFactory().create(context, parentCoroutineContext),
             CoroutineScope(parentCoroutineContext),
+            createDecoder,
         )
 }

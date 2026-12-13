@@ -10,10 +10,15 @@
 package me.him188.ani.app.videoplayer.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitView
 import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayer
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.compose.MediampPlayerSurface
+import platform.UIKit.UIView
 
 /**
  * Displays a video player itself. There is no control bar or any other UI elements.
@@ -22,9 +27,20 @@ import org.openani.mediamp.compose.MediampPlayerSurface
  * Please apply a size [Modifier] to control the size of the video player.
  */
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, kotlinx.cinterop.ExperimentalForeignApi::class)
 actual fun VideoPlayer(
     player: MediampPlayer,
     modifier: Modifier
 ) {
-    MediampPlayerSurface((player as? AniAVKitMediampPlayer)?.avkit ?: player, modifier)
+    val ios = player as? AniAVKitMediampPlayer
+    val playback = ios?.mkv?.collectAsState()?.value
+    if (playback == null) {
+        MediampPlayerSurface(ios?.avkit ?: player, modifier)
+    } else key(playback) {
+        UIKitView(
+            factory = { playback.decoder.view as UIView },
+            modifier = modifier,
+            properties = UIKitInteropProperties(interactionMode = null),
+        )
+    }
 }

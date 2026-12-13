@@ -9,6 +9,7 @@ struct iOSApp: App {
 
 	init() {
 		SwiftBridgeKt.SwiftBridge = SwiftBridgeImpl()
+		MkvPlayerRegistry.shared.register(factory: VlcMkvFactory())
 		app = AniIosKt.startIosApp()
 	}
 

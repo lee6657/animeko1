@@ -62,8 +62,33 @@ class TorrentLoopbackTest {
     }
 
     @Test
+    fun servesMatroskaHeaderAndCues() = runBlocking {
+        val video = TestVideo("torrent://dummy/episode.MkV")
+        // Simulate a demuxer reading the EBML header, then seeking to the Matroska Cues element.
+        val header = "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b614287810442858102".hexToByteArray()
+        val cues = "1c53bb6b8dbb8bb38100b786f78101f18124".hexToByteArray()
+        header.copyInto(video.bytes)
+        cues.copyInto(video.bytes, video.bytes.size - cues.size)
+        TorrentLoopback(this, video).use { server ->
+            val uri = URI(server.open().uri)
+            assertEquals("mkv", uri.path.substringAfterLast('.'))
+            uri.request("bytes=0-${header.lastIndex}") {
+                assertEquals(206, responseCode)
+                assertEquals("video/x-matroska", contentType)
+                assertContentEquals(header, inputStream.readBytes())
+            }
+            uri.request("bytes=-${cues.size}") {
+                assertEquals(206, responseCode)
+                assertEquals("bytes 99982-99999/100000", getHeaderField("Content-Range"))
+                assertContentEquals(cues, inputStream.readBytes())
+            }
+        }
+        withTimeout(5_000) { video.closed.await() }
+    }
+
+    @Test
     fun unsupportedContainersReleaseTorrent() = runBlocking {
-        val video = TestVideo("torrent://dummy/test.mkv")
+        val video = TestVideo("torrent://dummy/test.avi")
         val server = TorrentLoopback(this, video)
         assertFailsWith<UnsupportedOperationException> { server.open() }
         withTimeout(5_000) { video.closed.await() }
@@ -119,7 +144,7 @@ class TorrentLoopbackTest {
     }
 
     @OptIn(ExperimentalMediampApi::class)
-    private open class TestVideo(override val uri: String = "torrent://dummy/test.MP4") : SeekableInputMediaData {
+    internal open class TestVideo(override val uri: String = "torrent://dummy/test.MP4") : SeekableInputMediaData {
         val bytes = ByteArray(100_000) { it.toByte() }
         val closed = CompletableDeferred<Unit>()
         override val extraFiles = MediaExtraFiles.EMPTY

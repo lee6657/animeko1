@@ -38,7 +38,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * MediaMP's AVKit implementation only accepts URIs. Expose one torrent file to AVFoundation,
+ * Expose one torrent file to a URI-based player,
  * on a random port and unguessable path, for precisely the lifetime of the player item.
  */
 @OptIn(ExperimentalUuidApi::class)
@@ -59,7 +59,8 @@ internal class TorrentLoopback(
             val type = when (extension) {
                 "mp4", "m4v" -> ContentType.Video.MP4
                 "mov" -> ContentType("video", "quicktime")
-                else -> throw UnsupportedOperationException("AVKit cannot stream this torrent container")
+                "mkv" -> ContentType("video", "x-matroska")
+                else -> throw UnsupportedOperationException("Unsupported torrent video container: $extension")
             }
             val path = "/${Uuid.random()}.$extension"
             val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
@@ -125,7 +126,7 @@ internal class TorrentLoopback(
         }
 
         respondBytesWriter(type, code, length) {
-            // AVFoundation can probe the MP4 index while an earlier request is still in flight.
+            // The player can probe the index while an earlier request is still in flight.
             // Each torrent input has its own cursor; pass the request job to cancel piece waits.
             withContext(Dispatchers.IO_) {
                 source.createInput(currentCoroutineContext().job).use { input ->

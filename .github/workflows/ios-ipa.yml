@@ -2,7 +2,7 @@ name: iPhone IPA
 
 on:
   push:
-    branches: [feature/ios-web-verification, feature/ios-local-bt]
+    branches: [feature/ios-web-verification, feature/ios-local-bt, feature/ios-mkv]
     paths:
       - .github/workflows/ios-ipa.yml
       - app/**

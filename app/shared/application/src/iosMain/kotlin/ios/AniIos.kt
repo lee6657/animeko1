@@ -298,7 +298,7 @@ fun getIosModules(
         )
     }
     single<MediampPlayerFactory<*>> {
-        AniAVKitMediampPlayerFactory()
+        AniAVKitMediampPlayerFactory(MkvPlayerRegistry::createDecoder)
     }
     single<MediaSaveDirProvider> {
         object : MediaSaveDirProvider {
