@@ -87,8 +87,51 @@ class TorrentLoopbackTest {
     }
 
     @Test
+    fun servesAdditionalVideoContainers() = runBlocking {
+        val cases = mapOf(
+            "m4v" to "video/mp4",
+            "mov" to "video/quicktime",
+            "avi" to "video/x-msvideo",
+            "webm" to "video/webm",
+            "wmv" to "video/x-ms-wmv",
+            "flv" to "video/x-flv",
+            "rm" to "application/vnd.rn-realmedia",
+            "rmvb" to "application/vnd.rn-realmedia-vbr",
+            "mpg" to "video/mpeg",
+            "mpeg" to "video/mpeg",
+            "ts" to "video/mp2t",
+            "m2ts" to "video/mp2t",
+            "mts" to "video/mp2t",
+        )
+        for ((extension, mime) in cases) {
+            val video = TestVideo("torrent://dummy/Episode #01.${extension.uppercase()}")
+            TorrentLoopback(this, video).use { server ->
+                val uri = URI(server.open().uri)
+                assertEquals(extension, uri.path.substringAfterLast('.'))
+                uri.request("bytes=17-19") {
+                    assertEquals(206, responseCode)
+                    assertEquals(mime, contentType)
+                    assertContentEquals(video.bytes.copyOfRange(17, 20), inputStream.readBytes())
+                }
+            }
+            withTimeout(5_000) { video.closed.await() }
+        }
+    }
+
+    @Test
+    fun recognizesOnlyVideoFileExtensions() {
+        assertEquals("avi", IosVideoFormats.extensionOf("https://anime.example/Ep.AVI?token=.mp4#time"))
+        assertEquals("m2ts", IosVideoFormats.extensionOf("file:///cache/Ep.M2ts"))
+        assertEquals("", IosVideoFormats.extensionOf("https://cdn.webm"))
+        assertEquals("", IosVideoFormats.extensionOf("https://cdn.example/stream?source=file.ts"))
+        assertEquals("", IosVideoFormats.extensionOf("torrent://dummy/credits"))
+        assertEquals("", IosVideoFormats.extensionOf("file:///cache/file.mkv.ass"))
+        assertEquals(setOf("mp4", "m4v", "mov"), IosVideoFormats.extensions - IosVideoFormats.preferVlc)
+    }
+
+    @Test
     fun unsupportedContainersReleaseTorrent() = runBlocking {
-        val video = TestVideo("torrent://dummy/test.avi")
+        val video = TestVideo("torrent://dummy/test.ass")
         val server = TorrentLoopback(this, video)
         assertFailsWith<UnsupportedOperationException> { server.open() }
         withTimeout(5_000) { video.closed.await() }

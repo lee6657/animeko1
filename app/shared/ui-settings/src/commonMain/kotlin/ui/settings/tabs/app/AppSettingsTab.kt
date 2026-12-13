@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -120,6 +121,7 @@ import me.him188.ani.app.ui.settings.rendering.guessReleaseClass
 import me.him188.ani.app.ui.settings.tabs.theme.ThemeGroup
 import me.him188.ani.app.ui.update.AppUpdateState
 import me.him188.ani.app.ui.update.AppUpdateViewModel
+import me.him188.ani.app.ui.update.IosUpdates
 import me.him188.ani.app.ui.update.NewVersion
 import me.him188.ani.app.ui.update.UpdateNotifier
 import me.him188.ani.utils.platform.annotations.TestOnly
@@ -288,14 +290,17 @@ fun SettingsScope.SoftwareUpdateGroup(
         TextItem(
             description = { Text(stringResource(Lang.settings_update_current_version)) },
             icon = { ReleaseClassIcon(state.releaseClass) },
-            title = { Text(state.currentVersion) },
+            title = {
+                Text(if (IosUpdates.enabled) "${state.currentVersion} · iOS #${IosUpdates.buildNumber}" else state.currentVersion)
+            },
         )
         HorizontalDividerItem()
         val uriHandler = LocalUriHandler.current
         RowButtonItem(
             onClick = {
                 uriHandler.openUri(
-                    "https://github.com/open-ani/ani/releases/tag/v${currentAniBuildConfig.versionName}",
+                    if (IosUpdates.enabled) IosUpdates.buildsUrl
+                    else "https://github.com/open-ani/ani/releases/tag/v${currentAniBuildConfig.versionName}",
                 )
             },
             icon = { Icon(Icons.Rounded.ArrowOutward, null) },
@@ -311,33 +316,41 @@ fun SettingsScope.SoftwareUpdateGroup(
             description = { Text(stringResource(Lang.settings_update_auto_check_description)) },
         )
         HorizontalDividerItem()
-        DropdownItem(
-            selected = { updateSettings.releaseClass },
-            values = { ReleaseClass.enabledEntries },
-            itemText = {
-                when (it) {
-                    ReleaseClass.ALPHA -> Text(stringResource(Lang.settings_update_type_alpha))
-                    ReleaseClass.BETA -> Text(stringResource(Lang.settings_update_type_beta))
-                    ReleaseClass.RC, // RC 实际上不会有
-                    ReleaseClass.STABLE -> Text(stringResource(Lang.settings_update_type_stable))
-                }
-            },
-            exposedItemText = {
-                when (it) {
-                    ReleaseClass.ALPHA -> Text(stringResource(Lang.settings_update_type_alpha_short))
-                    ReleaseClass.BETA -> Text(stringResource(Lang.settings_update_type_beta_short))
-                    ReleaseClass.RC, // RC 实际上不会有
-                    ReleaseClass.STABLE -> Text(stringResource(Lang.settings_update_type_stable_short))
-                }
-            },
-            onSelect = {
-                state.updateSettings.update(updateSettings.copy(releaseClass = it))
-            },
-            itemIcon = {
-                ReleaseClassIcon(it)
-            },
-            title = { Text(stringResource(Lang.settings_update_type)) },
-        )
+        if (IosUpdates.enabled) {
+            TextItem(
+                title = { Text(IosUpdates.repository) },
+                description = { Text(stringResource(Lang.settings_update_type)) },
+                onClick = { uriHandler.openUri(IosUpdates.buildsUrl) },
+            )
+        } else {
+            DropdownItem(
+                selected = { updateSettings.releaseClass },
+                values = { ReleaseClass.enabledEntries },
+                itemText = {
+                    when (it) {
+                        ReleaseClass.ALPHA -> Text(stringResource(Lang.settings_update_type_alpha))
+                        ReleaseClass.BETA -> Text(stringResource(Lang.settings_update_type_beta))
+                        ReleaseClass.RC, // RC 实际上不会有
+                        ReleaseClass.STABLE -> Text(stringResource(Lang.settings_update_type_stable))
+                    }
+                },
+                exposedItemText = {
+                    when (it) {
+                        ReleaseClass.ALPHA -> Text(stringResource(Lang.settings_update_type_alpha_short))
+                        ReleaseClass.BETA -> Text(stringResource(Lang.settings_update_type_beta_short))
+                        ReleaseClass.RC, // RC 实际上不会有
+                        ReleaseClass.STABLE -> Text(stringResource(Lang.settings_update_type_stable_short))
+                    }
+                },
+                onSelect = {
+                    state.updateSettings.update(updateSettings.copy(releaseClass = it))
+                },
+                itemIcon = {
+                    ReleaseClassIcon(it)
+                },
+                title = { Text(stringResource(Lang.settings_update_type)) },
+            )
+        }
         if (!LocalPlatform.current.isIos()) {
             HorizontalDividerItem()
             SwitchItem(
@@ -369,11 +382,22 @@ fun SettingsScope.SoftwareUpdateGroup(
         HorizontalDividerItem()
 
         val updatePresentation by autoUpdate.presentationFlow.collectAsStateWithLifecycle()
+        val manualCheck = remember { mutableStateOf(false) }
+        if (IosUpdates.enabled && updatePresentation.hasUpdate) {
+            updatePresentation.newVersion?.let { version ->
+                RowButtonItem(
+                    onClick = { autoUpdate.startDownload(version, uriHandler) },
+                    icon = { Icon(Icons.Rounded.ArrowOutward, null) },
+                ) { Text(stringResource(Lang.settings_update_new_version, version.name)) }
+                HorizontalDividerItem()
+            }
+        }
         TextButtonItem(
             onClick = {
                 if (updatePresentation.isCheckingUpdate) {
                     return@TextButtonItem
                 }
+                manualCheck.value = true
                 autoUpdate.startCheckLatestVersion(uriHandler)
             },
             title = {
@@ -386,7 +410,11 @@ fun SettingsScope.SoftwareUpdateGroup(
                         Text(stringResource(Lang.settings_update_check_failed))
                     }
 
-                    updatePresentation.state is AppUpdateState.HasNewVersion -> {
+                    IosUpdates.enabled && manualCheck.value && updatePresentation.state == AppUpdateState.AlreadyUpToDate -> {
+                        Text(stringResource(Lang.settings_update_up_to_date))
+                    }
+
+                    !IosUpdates.enabled && updatePresentation.state is AppUpdateState.HasNewVersion -> {
                         val newVersion = updatePresentation.newVersion
                         if (newVersion != null) {
                             Text(stringResource(Lang.settings_update_new_version, newVersion.name))

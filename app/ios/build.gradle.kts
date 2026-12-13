@@ -350,6 +350,8 @@ val patchInfoPlist = tasks.register("patchInfoPlist", Task::class) {
     inputs.property("version.name", versionName)
     val versionCode = getProperty("ios.version.code")
     inputs.property("version.code", versionCode)
+    val ipaBuild = getLocalProperty("ani.ipa.build")?.toLongOrNull() ?: 0L
+    inputs.property("ani.ipa.build", ipaBuild)
 
     val templateFile = file("Animeko/Info.plist.template.txt")
     val outputFile = file("Animeko/Info.plist")
@@ -362,6 +364,7 @@ val patchInfoPlist = tasks.register("patchInfoPlist", Task::class) {
         // Replace CFBundleShortVersionString with versionName
         // and CFBundleVersion with versionCode using a simple regex
         val updated = text
+            .replace("IPA_BUILD_NUMBER", ipaBuild.toString())
             .replace(
                 Regex("""(<key>CFBundleShortVersionString</key>\s*<string>)([^<]+)(</string>)"""),
                 "$1$versionName$3",

@@ -136,7 +136,7 @@ class AppUpdateViewModel : AbstractViewModel(), KoinComponent {
     }
 
     /**
-     * @param context 为 null 则不会自动下载
+     * @param uriHandler null for scheduled checks, non-null for manual checks.
      */
     fun startCheckLatestVersion(
         uriHandler: UriHandler?
@@ -146,7 +146,8 @@ class AppUpdateViewModel : AbstractViewModel(), KoinComponent {
 
             checkUpdateErrorFlow.value = null
             val ver = try {
-                if (!updateSettings.autoCheckUpdate) {
+                val manualIosCheck = IosUpdates.enabled && uriHandler != null
+                if (!updateSettings.autoCheckUpdate && !manualIosCheck) {
                     logger.info { "autoCheckUpdate disabled" }
                     return@launch
                 }
@@ -165,7 +166,7 @@ class AppUpdateViewModel : AbstractViewModel(), KoinComponent {
 
             latestVersionFlow.update { ver }
 
-            if (ver != null && updateSettings.autoDownloadUpdate) {
+            if (!IosUpdates.enabled && ver != null && updateSettings.autoDownloadUpdate) {
                 logger.info { "autoDownloadUpdate is true, starting download" }
                 startDownload(ver, uriHandler)
             }
@@ -173,6 +174,10 @@ class AppUpdateViewModel : AbstractViewModel(), KoinComponent {
     }
 
     fun startDownload(ver: NewVersion, uriHandler: UriHandler?) {
+        if (IosUpdates.enabled) {
+            uriHandler?.openUri(ver.downloadUrlAlternatives.first())
+            return
+        }
         downloadTasker.launch {
             val settings = updateSettings.first()
             if (!settings.inAppDownload) {
@@ -220,6 +225,7 @@ class AppUpdateViewModel : AbstractViewModel(), KoinComponent {
     }
 
     fun install(context: ContextMP): InstallationResult.Failed? {
+        if (IosUpdates.enabled) return null
         val state = presentationFlow.value.state as? AppUpdateState.Downloaded
             ?: return null
         val result = updateInstaller.install(state.file, context)

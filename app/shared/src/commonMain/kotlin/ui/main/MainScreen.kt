@@ -101,6 +101,7 @@ import me.him188.ani.app.ui.settings.account.ProfileViewModel
 import me.him188.ani.app.ui.subject.collection.CollectionPage
 import me.him188.ani.app.ui.subject.collection.UserCollectionsViewModel
 import me.him188.ani.app.ui.update.AppUpdateViewModel
+import me.him188.ani.app.ui.update.IosUpdates
 import me.him188.ani.app.ui.update.UpdateNotifier
 import me.him188.ani.app.ui.user.SelfInfoUiState
 import me.him188.ani.utils.platform.isAndroid
@@ -389,13 +390,14 @@ private fun BoxScope.UpdateNotifierWithVersionExpiryCheck() {
                                 stringResource(Lang.settings_update_version_expired_message)
                             },
                         )
+                        val updatesUrl = if (IosUpdates.enabled) IosUpdates.buildsUrl else "https://myani.org"
                         pushLink(
                             LinkAnnotation.Url(
-                                "https://myani.org",
+                                updatesUrl,
                                 styles = TextLinkStyles(style = SpanStyle(color = MaterialTheme.colorScheme.primary)),
                             ),
                         )
-                        append("https://myani.org")
+                        append(updatesUrl)
                     },
                     Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.titleMedium,

@@ -11,21 +11,13 @@ package me.him188.ani.app.domain.media.resolver
 
 import kotlinx.coroutines.CoroutineScope
 import me.him188.ani.app.domain.media.player.data.MediaDataProvider
+import me.him188.ani.app.videoplayer.player.IosVideoFormats
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.topic.ResourceLocation
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.UriMediaData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
-
-private val CONTAINED_VIDEO_EXTENSIONS = setOf(
-    ".mp4",
-    ".m4v",
-    ".mov",
-    ".mkv",
-    ".avi",
-    ".webm",
-)
 
 /**
  * 类似 [LocalFileMediaResolver], 但是使用文件 URI.
@@ -91,18 +83,8 @@ internal fun inferExpectedFileExtension(
     }
 }
 
-private fun containedVideoExtension(pathOrUri: String?): String? {
-    val path = pathOrUri
-        ?.substringBefore('#')
-        ?.substringBefore('?')
-        ?: return null
-    val fileName = path.substringAfterLast('/').substringAfterLast('\\')
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    if (extension.isEmpty()) return null
-
-    val normalized = ".$extension"
-    return normalized.takeIf { it in CONTAINED_VIDEO_EXTENSIONS }
-}
+private fun containedVideoExtension(pathOrUri: String?): String? =
+    pathOrUri?.let { IosVideoFormats.extensionOf(it) }?.takeIf { it.isNotEmpty() }?.let { ".$it" }
 
 class LocalFileUriMediaDataProvider(
     val uri: String,

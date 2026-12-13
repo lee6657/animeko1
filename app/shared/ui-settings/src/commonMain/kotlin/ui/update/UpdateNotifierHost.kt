@@ -152,8 +152,11 @@ fun BoxScope.UpdateNotifier(
         } else {
             // 提示有新版本
 
-            val onDetailsClick =
-                { uriHandler.openUri("https://github.com/open-ani/animeko/releases/tag/v${newVersion.name}") }
+            val onDetailsClick = {
+                val url = if (IosUpdates.enabled) IosUpdates.buildsUrl
+                else "https://github.com/open-ani/animeko/releases/tag/v${newVersion.name}"
+                uriHandler.openUri(url)
+            }
 
             when (layoutKind) {
                 UpdateNotifierLayoutKind.POPUP -> {

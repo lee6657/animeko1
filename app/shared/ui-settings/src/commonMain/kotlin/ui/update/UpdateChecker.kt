@@ -39,6 +39,7 @@ class UpdateChecker {
         HttpClient(getPlatformKtorEngine()) {
             expectSuccess = true
         }.use { client ->
+            if (IosUpdates.enabled) return IosUpdates.check(client)
             withExceptionCollector {
                 return kotlin.runCatching {
                     client.getVersionFromAniServer("https://danmaku-global.myani.org/", currentVersion, releaseClass)

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.text.ProvideTextStyleContentColor
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.episode_summary_download
 import me.him188.ani.app.ui.lang.settings_update_popup_auto_update
 import me.him188.ani.app.ui.lang.settings_update_popup_close
 import me.him188.ani.app.ui.lang.settings_update_popup_new_version
@@ -85,7 +86,7 @@ fun NewVersionPopupCard(
                 onClick = onAutoUpdateClick,
                 modifier = Modifier,
             ) {
-                Text(stringResource(Lang.settings_update_popup_auto_update))
+                Text(stringResource(if (IosUpdates.enabled) Lang.episode_summary_download else Lang.settings_update_popup_auto_update))
             }
         },
         content = {

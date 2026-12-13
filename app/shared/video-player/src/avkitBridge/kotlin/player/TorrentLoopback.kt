@@ -55,13 +55,10 @@ internal class TorrentLoopback(
         try {
             val size = requireNotNull(source.fileLength())
             require(size > 0) { "Empty torrent file" }
-            val extension = source.uri.substringAfterLast('.').lowercase()
-            val type = when (extension) {
-                "mp4", "m4v" -> ContentType.Video.MP4
-                "mov" -> ContentType("video", "quicktime")
-                "mkv" -> ContentType("video", "x-matroska")
-                else -> throw UnsupportedOperationException("Unsupported torrent video container: $extension")
-            }
+            val extension = IosVideoFormats.extensionOf(source.uri)
+            val mime = IosVideoFormats.mimeTypes[extension]
+                ?: throw UnsupportedOperationException("Unsupported torrent video container")
+            val type = ContentType.parse(mime)
             val path = "/${Uuid.random()}.$extension"
             val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
                 routing {

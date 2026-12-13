@@ -2,7 +2,7 @@ name: iPhone IPA
 
 on:
   push:
-    branches: [feature/ios-web-verification, feature/ios-local-bt, feature/ios-mkv]
+    branches: [feature/ios-web-verification, feature/ios-local-bt, feature/ios-mkv, feature/ios-auto-player]
     paths:
       - .github/workflows/ios-ipa.yml
       - app/**
@@ -39,6 +39,7 @@ jobs:
           ani.build.framework=true
           ani.android.abis=arm64-v8a
           EOF
+          echo "ani.ipa.build=$GITHUB_RUN_NUMBER" >> local.properties
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
           org.gradle.workers.max=2
@@ -78,6 +79,7 @@ jobs:
           app="$RUNNER_TEMP/ipa-check/Payload/Animeko.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           /usr/bin/lipo "$app/$exe" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print AniIpaBuild' "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
       - uses: actions/upload-artifact@v4
         with:

@@ -9,11 +9,38 @@
 
 package me.him188.ani.app.domain.media.resolver
 
+import me.him188.ani.app.videoplayer.player.IosVideoFormats
+import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.topic.ResourceLocation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class LocalFileUriMediaResolverTest {
+    @Test
+    fun selectsAndPreservesAllIosVideoExtensions() {
+        for (extension in IosVideoFormats.extensions) {
+            val file = "Episode 01.${extension.uppercase()}"
+            assertEquals(
+                file,
+                TorrentMediaResolver.selectVideoFileEntry(
+                    entries = listOf("Episode 01 credits", "Episode 01.ass", file),
+                    getPath = { this },
+                    episodeTitles = listOf("credits"),
+                    episodeSort = EpisodeSort(1),
+                    episodeEp = null,
+                ),
+            )
+            assertEquals(
+                ".$extension",
+                inferExpectedFileExtension(
+                    filePath = "/tmp/$file",
+                    fileType = ResourceLocation.LocalFile.FileType.CONTAINED,
+                    originalUri = "https://example.com/other.mov",
+                ),
+            )
+        }
+    }
+
     @Test
     fun keepsRealMkvExtensionForContainedFiles() {
         assertEquals(

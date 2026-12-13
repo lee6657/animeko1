@@ -26,6 +26,7 @@ import me.him188.ani.app.domain.torrent.TorrentEngine
 import me.him188.ani.app.torrent.api.FetchTorrentTimeoutException
 import me.him188.ani.app.torrent.api.files.EncodedTorrentInfo
 import me.him188.ani.app.torrent.api.files.FilePriority
+import me.him188.ani.app.videoplayer.player.IosVideoFormats
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.topic.ResourceLocation
@@ -35,6 +36,8 @@ import me.him188.ani.datasources.api.topic.titles.parse
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.platform.Platform
+import me.him188.ani.utils.platform.currentPlatform
 import kotlin.coroutines.cancellation.CancellationException
 
 class TorrentMediaResolver(
@@ -87,8 +90,12 @@ class TorrentMediaResolver(
     }
 
     companion object {
-        private val DEFAULT_VIDEO_EXTENSIONS =
+        private val isIos = currentPlatform() == Platform.Ios
+        private val DEFAULT_VIDEO_EXTENSIONS = if (isIos) {
+            IosVideoFormats.extensions
+        } else {
             setOf("mp4", "mkv", "avi", "mpeg", "mov", "flv", "wmv", "webm", "rm", "rmvb")
+        }
 
         /**
          * 黑名单词, 包含这些词的文件会被放到最后.
@@ -126,7 +133,13 @@ class TorrentMediaResolver(
             // Filter by file extension
             val videos = entries
                 .filterTo(ArrayList(entries.size)) {
-                    videoExtensions.any { fileType -> it.getPath().endsWith(fileType, ignoreCase = true) }
+                    val path = it.getPath()
+                    if (isIos) {
+                        // Match the whole extension: a name ending in "credits" is not a TS file.
+                        path.substringAfterLast('.', "").lowercase() in videoExtensions
+                    } else {
+                        videoExtensions.any { fileType -> path.endsWith(fileType, ignoreCase = true) }
+                    }
                 }
 
             videos.sortByDescending {

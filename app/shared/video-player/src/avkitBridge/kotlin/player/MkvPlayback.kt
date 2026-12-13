@@ -45,7 +45,12 @@ internal class MkvPlayback(
     private var desiredSpeed = speed?.value ?: 1f
 
     init {
-        decoder.open(url)
+        try {
+            decoder.open(url)
+        } catch (failure: Throwable) {
+            decoder.stop()
+            throw failure
+        }
     }
 
     private val job = scope.launch {
@@ -61,14 +66,14 @@ internal class MkvPlayback(
         }
     }
 
-    // VLC cannot seek to the saved progress until it has opened the Matroska index.
+    // VLC cannot seek to the saved progress until it has opened the container index.
     private fun update() {
         val length = decoder.durationMs
         if (length > 0 && properties.value?.durationMillis != length) {
             properties.value = MediaProperties(durationMillis = length)
         }
-        if (!started) return
         val status = decoder.status
+        if (!started && status != "error") return
         if (status == "error" || status == "ended") {
             state.value = if (status == "error") PlaybackState.ERROR else PlaybackState.FINISHED
             started = false
