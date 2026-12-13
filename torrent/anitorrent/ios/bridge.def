@@ -1,0 +1,4 @@
+package = me.him188.ani.bt
+headers = bridge.h
+headerFilter = bridge.h
+linkerOpts = -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security -lz

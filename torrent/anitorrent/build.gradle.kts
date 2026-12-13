@@ -32,6 +32,26 @@ kotlin {
     sourceSets.getByName("jvmMain").dependencies {
         api(anitorrentLibs.anitorrent.native)
     }
+    if (project.enableIos) {
+        val localBt = project.getPropertyOrNull("ani.ios.localBt") == "true"
+        val fallback = "src/noLocalBt/kotlin"
+        sourceSets.getByName("iosSimulatorArm64Main").kotlin.srcDir(fallback)
+        if (localBt) {
+            val archive = layout.buildDirectory.file("iosArm64/libani_bt.a")
+            sourceSets.getByName("iosArm64Main").kotlin.srcDir("src/localBt/kotlin")
+            iosArm64().compilations.getByName("main").cinterops.create("aniBt") {
+                definitionFile.set(project.file("ios/bridge.def"))
+                includeDirs(project.file("ios"))
+                extraOpts("-libraryPath", archive.get().asFile.parent, "-staticLibrary", "libani_bt.a")
+            }
+            tasks.named("cinteropAniBtIosArm64") {
+                inputs.file(archive)
+                inputs.file(project.file("ios/bridge.h"))
+            }
+        } else {
+            sourceSets.getByName("iosArm64Main").kotlin.srcDir(fallback)
+        }
+    }
     sourceSets.getByName("desktopMain").dependencies {
         val triple = getAnitorrentTriple()
         if (triple != null) {

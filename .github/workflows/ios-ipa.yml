@@ -2,10 +2,11 @@ name: iPhone IPA
 
 on:
   push:
-    branches: [feature/ios-web-verification]
+    branches: [feature/ios-web-verification, feature/ios-local-bt]
     paths:
       - .github/workflows/ios-ipa.yml
       - app/**
+      - torrent/**
       - utils/**
       - gradle/**
   workflow_dispatch:
@@ -27,11 +28,14 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Configure iOS build
+        id: ios
         run: |
           xcodebuild -version
+          echo "sdk=$(xcrun --sdk iphoneos --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
           pod --version
           cat > local.properties <<'EOF'
           ani.enable.ios=true
+          ani.ios.localBt=true
           ani.build.framework=true
           ani.android.abis=arm64-v8a
           EOF
@@ -41,6 +45,23 @@ jobs:
           org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8
           kotlin.daemon.jvmargs=-Xmx3g
           EOF
+      - name: Restore iPhone libtorrent SDK
+        id: bt
+        uses: actions/cache/restore@v4
+        with:
+          path: torrent/anitorrent/build/iosArm64/sdk
+          key: libtorrent-arm64-${{ steps.ios.outputs.sdk }}-${{ hashFiles('torrent/anitorrent/ios/build.sh') }}
+      - name: Build iPhone libtorrent SDK
+        if: steps.bt.outputs.cache-hit != 'true'
+        run: bash torrent/anitorrent/ios/build.sh --dependencies
+      - name: Cache iPhone libtorrent SDK
+        if: steps.bt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: torrent/anitorrent/build/iosArm64/sdk
+          key: ${{ steps.bt.outputs.cache-primary-key }}
+      - name: Build iPhone BT bridge
+        run: bash torrent/anitorrent/ios/build.sh
       - name: Prepare CocoaPods workspace
         run: |
           ./gradlew :app:shared:application:generateDummyFramework --no-configuration-cache

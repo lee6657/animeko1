@@ -27,3 +27,5 @@ class AnitorrentDownloaderFactory : TorrentDownloaderFactory {
 }
 
 internal expect fun getAnitorrentTorrentLibraryLoader(): TorrentLibraryLoader
+
+expect val isLocalAnitorrentAvailable: Boolean

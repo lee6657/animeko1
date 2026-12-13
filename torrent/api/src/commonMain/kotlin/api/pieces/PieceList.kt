@@ -13,7 +13,7 @@ package me.him188.ani.app.torrent.api.pieces
 
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CompletableDeferred
 import me.him188.ani.app.torrent.api.pieces.PieceListSubscriptions.Subscription
 import kotlin.jvm.JvmField
 
@@ -245,18 +245,15 @@ class DefaultPieceList(
     }
 
     override suspend fun Piece.awaitFinished() {
-        val piece = this
-        suspendCancellableCoroutine { cont ->
-            val subscriptions = subscriptions
-            val sub = subscriptions.subscribe(piece.pieceIndex) { subscription, piece ->
-                if (piece.state == PieceState.FINISHED) {
-                    cont.resumeWith(Result.success(Unit))
-                    subscriptions.unsubscribe(subscription)
-                }
-            }
-            cont.invokeOnCancellation {
-                subscriptions.unsubscribe(sub)
-            }
+        val finished = CompletableDeferred<Unit>()
+        val sub = subscriptions.subscribe(pieceIndex) { _, piece ->
+            if (piece.state == PieceState.FINISHED) finished.complete(Unit)
+        }
+        try {
+            // A seek may have finished the piece before the listener was registered.
+            if (state != PieceState.FINISHED) finished.await()
+        } finally {
+            subscriptions.unsubscribe(sub)
         }
     }
 }

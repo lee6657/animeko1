@@ -35,6 +35,8 @@ import org.openani.anitorrent.binding.torrent_state_t
 import org.openani.anitorrent.binding.torrent_stats_t
 import kotlin.coroutines.CoroutineContext
 
+actual val isLocalAnitorrentAvailable: Boolean = true
+
 internal fun TorrentDownloaderConfig.toSessionSettings(): session_settings_t {
     val config = this
     return session_settings_t().apply {

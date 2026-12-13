@@ -14,6 +14,8 @@ import me.him188.ani.app.torrent.api.TorrentDownloaderConfig
 import me.him188.ani.utils.io.SystemPath
 import kotlin.coroutines.CoroutineContext
 
+actual val isLocalAnitorrentAvailable: Boolean = false
+
 internal actual fun createAnitorrentTorrentDownloader(
     rootDataDirectory: SystemPath,
     httpFileDownloader: HttpFileDownloader,
