@@ -56,4 +56,15 @@ kotlin {
         api(libs.mediamp.avkit)
 //        api(libs.mediamp.avkit.compose)
     }
+    // Keep the loopback server out of Android and desktop distributions.
+    val avkitBridge = "src/avkitBridge/kotlin"
+    val ktorCio = "io.ktor:ktor-server-cio:${libs.versions.ktor.get()}"
+    sourceSets.iosMain {
+        kotlin.srcDir(avkitBridge)
+        dependencies { implementation(ktorCio) }
+    }
+    sourceSets.getByName("desktopTest") {
+        kotlin.srcDir(avkitBridge)
+        dependencies { implementation(ktorCio) }
+    }
 }

@@ -44,6 +44,7 @@ import me.him188.ani.app.domain.mediasource.web.WebCaptchaCoordinator
 import me.him188.ani.app.domain.settings.ProxyProvider
 import me.him188.ani.app.platform.getAniUserAgent
 import me.him188.ani.app.tools.ServiceLoader
+import me.him188.ani.app.torrent.anitorrent.isLocalAnitorrentAvailable
 import me.him188.ani.datasources.api.matcher.MediaSourceWebVideoMatcherLoader
 import me.him188.ani.datasources.api.source.FactoryId
 import me.him188.ani.datasources.api.source.MediaFetchRequest
@@ -276,7 +277,7 @@ class MediaSourceManagerImpl(
 
     override val mediaFetcher: Flow<MediaFetcher> = allInstances.map { instances ->
         MediaSourceMediaFetcher(
-            configProvider = { MediaFetcherConfig(currentPlatform() != Platform.Ios) },
+            configProvider = { MediaFetcherConfig(currentPlatform() != Platform.Ios || isLocalAnitorrentAvailable) },
             mediaSources = instances,
         )
     }

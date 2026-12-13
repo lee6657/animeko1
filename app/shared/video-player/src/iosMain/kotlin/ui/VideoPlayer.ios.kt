@@ -11,6 +11,7 @@ package me.him188.ani.app.videoplayer.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayer
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.compose.MediampPlayerSurface
 
@@ -25,5 +26,5 @@ actual fun VideoPlayer(
     player: MediampPlayer,
     modifier: Modifier
 ) {
-    MediampPlayerSurface(player, modifier)
+    MediampPlayerSurface((player as? AniAVKitMediampPlayer)?.avkit ?: player, modifier)
 }

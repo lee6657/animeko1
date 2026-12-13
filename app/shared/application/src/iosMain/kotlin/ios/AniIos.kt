@@ -102,7 +102,7 @@ import me.him188.ani.utils.platform.annotations.TestOnly
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import org.openani.mediamp.MediampPlayerFactory
-import org.openani.mediamp.avkit.AVKitMediampPlayerFactory
+import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayerFactory
 import org.openani.mediamp.ffmpeg.FFmpegKit
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
@@ -298,7 +298,7 @@ fun getIosModules(
         )
     }
     single<MediampPlayerFactory<*>> {
-        AVKitMediampPlayerFactory()
+        AniAVKitMediampPlayerFactory()
     }
     single<MediaSaveDirProvider> {
         object : MediaSaveDirProvider {

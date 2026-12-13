@@ -62,6 +62,8 @@ jobs:
           key: ${{ steps.bt.outputs.cache-primary-key }}
       - name: Build iPhone BT bridge
         run: bash torrent/anitorrent/ios/build.sh
+      - name: Verify iPhone torrent and playback modules
+        run: ./gradlew :torrent:anitorrent:compileKotlinIosArm64 :app:shared:video-player:compileKotlinIosArm64 --no-configuration-cache
       - name: Prepare CocoaPods workspace
         run: |
           ./gradlew :app:shared:application:generateDummyFramework --no-configuration-cache

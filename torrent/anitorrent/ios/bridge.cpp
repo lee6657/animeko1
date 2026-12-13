@@ -85,7 +85,7 @@ int ani_add(void* ptr, long long id, const char* magnet, const char* file, const
     return invoke(ptr, [&](Engine& e) {
         lt::add_torrent_params p;
         if (magnet) p = lt::parse_magnet_uri(magnet);
-        else if (file) p.ti = std::make_shared<lt::torrent_info>(file);
+        else if (file) p.ti = std::make_shared<lt::torrent_info>(std::string(file));
         else throw std::invalid_argument("Missing torrent or magnet");
         p.save_path = path;
         // Do not fetch other episodes in a season pack before file selection.
