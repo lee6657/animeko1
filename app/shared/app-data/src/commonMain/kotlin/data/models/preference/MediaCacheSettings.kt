@@ -33,6 +33,12 @@ data class MediaCacheSettings(
      */
     val danmakuCacheStrategy: DanmakuCacheStrategy = DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE,
 
+    // Zero disables the corresponding limit. Existing installations stay opted out.
+    val playbackCleanupEnabled: Boolean = false,
+    val playbackLimitGb: Int = 5,
+    val playbackRetentionDays: Int = 7,
+    val deleteWatchedPlayback: Boolean = false,
+
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {
     companion object {

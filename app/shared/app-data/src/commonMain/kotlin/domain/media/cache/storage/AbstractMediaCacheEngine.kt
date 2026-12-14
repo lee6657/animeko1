@@ -165,7 +165,8 @@ abstract class AbstractDataStoreMediaCacheStorage(
 
         withContext(Dispatchers.IO_) {
             datastore.updateData { list ->
-                list + MediaCacheSave(cache.origin, cache.metadata, engine.engineKey)
+                list.filterNot { it.engine == engine.engineKey && isSameMediaAndEpisode(cache, it) } +
+                        MediaCacheSave(cache.origin, cache.metadata, engine.engineKey)
             }
         }
 
@@ -188,7 +189,7 @@ abstract class AbstractDataStoreMediaCacheStorage(
         restoredLocalFileMediaCacheIds.update { minus(cache.origin.mediaId) }
         withContext(Dispatchers.IO_) {
             datastore.updateData { list ->
-                list.filterNot { isSameMediaAndEpisode(cache, it) }
+                list.filterNot { it.engine == engine.engineKey && isSameMediaAndEpisode(cache, it) }
             }
         }
         cache.closeAndDeleteFiles()

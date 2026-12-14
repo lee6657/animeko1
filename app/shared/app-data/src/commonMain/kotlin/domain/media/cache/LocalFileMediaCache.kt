@@ -27,6 +27,7 @@ import me.him188.ani.utils.io.SystemPath
 import me.him188.ani.utils.io.absolutePath
 import me.him188.ani.utils.io.deleteRecursively
 import me.him188.ani.utils.io.length
+import kotlin.concurrent.Volatile
 
 /**
  * 存储于本地文件的 [MediaCache], [MediaCacheEngine] 在[恢复][MediaCacheEngine.restore] 时可以根据其参数
@@ -42,12 +43,16 @@ import me.him188.ani.utils.io.length
  */
 class LocalFileMediaCache(
     override val origin: Media,
-    override val metadata: MediaCacheMetadata,
+    metadata: MediaCacheMetadata,
     val file: SystemPath,
     uploadedSize: FileSize = 0.bytes,
     private val backedMediaSourceId: String = MediaCacheManager.LOCAL_FS_MEDIA_SOURCE_ID,
-    private val onCloseAndDeleteFiles: LocalFileMediaCache.(SystemPath) -> Unit = { file.deleteRecursively() },
+    private val onCloseAndDeleteFiles: suspend LocalFileMediaCache.(SystemPath) -> Unit = { file.deleteRecursively() },
 ) : MediaCache {
+    @Volatile
+    override var metadata: MediaCacheMetadata = metadata
+        internal set
+
     override val state: Flow<MediaCacheState> = MutableStateFlow(MediaCacheState.COMPLETED)
     override val canPlay: Flow<Boolean> = MutableStateFlow(true)
 

@@ -17,6 +17,7 @@ import me.him188.ani.app.domain.media.cache.DeleteCacheUseCase
 import me.him188.ani.app.domain.media.cache.MediaCache
 import me.him188.ani.app.domain.media.cache.MediaCacheManager
 import me.him188.ani.app.domain.media.cache.engine.MediaCacheEngineKey
+import me.him188.ani.app.domain.media.cache.storage.TorrentMediaCacheStorage
 import me.him188.ani.app.domain.media.resolver.toEpisodeMetadata
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.datasources.api.CachedMedia
@@ -43,6 +44,9 @@ class CacheOnBtPlayExtension(
 ) : PlayerExtension("CacheOnBtPlay") {
     private val mediaCacheManager: MediaCacheManager by koin.inject()
     private val deleteCacheUseCase: DeleteCacheUseCase by koin.inject()
+    private val torrentStorage by lazy {
+        mediaCacheManager.storagesIncludingDisabled.find { it.engine.engineKey == MediaCacheEngineKey.Anitorrent }
+    }
 
     private var currentCache: MediaCache? = null
 
@@ -59,8 +63,7 @@ class CacheOnBtPlayExtension(
 
                         if (state !is VideoLoadingState.Succeed || !state.isBt) return@collectLatest
 
-                        val storage = mediaCacheManager.storagesIncludingDisabled
-                            .find { it.engine.engineKey == MediaCacheEngineKey.Anitorrent }
+                        val storage = torrentStorage
                         if (storage == null) {
                             logger.warn { "TorrentMediaCacheEngine is not found in MediaCachedManager." }
                             return@collectLatest
@@ -95,12 +98,19 @@ class CacheOnBtPlayExtension(
 
     private suspend fun deleteCurrentAutoSelectedIfNotStarted() {
         val cache = currentCache ?: return
+        currentCache = null
+        if (!cache.metadata.autoCached) return
         val progress = cache.fileStats.first().downloadedBytes.inBytes
         if (progress == 0L) {
             logger.info { "Auto-cached media ${cache.metadata} hasn't started downloading, deleting it." }
-            deleteCacheUseCase(cache)
+            val storage = torrentStorage
+            if (storage is TorrentMediaCacheStorage) {
+                // Recheck the whole live group under the storage lock in case it became manual.
+                storage.deletePlaybackGroup(listOf(cache))
+            } else {
+                deleteCacheUseCase(cache)
+            }
         }
-        currentCache = null
     }
 
     companion object : EpisodePlayerExtensionFactory<CacheOnBtPlayExtension> {

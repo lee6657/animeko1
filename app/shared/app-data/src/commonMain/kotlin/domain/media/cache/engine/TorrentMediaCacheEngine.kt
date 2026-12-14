@@ -12,9 +12,7 @@ package me.him188.ani.app.domain.media.cache.engine
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +28,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlinx.io.files.FileNotFoundException
@@ -73,6 +70,7 @@ import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.currentTimeMillis
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 
@@ -108,6 +106,9 @@ class TorrentMediaCacheEngine(
 
     val isServiceConnected = engineAccess.isServiceConnected
 
+    internal suspend fun cacheDirectories(): Map<String, String> =
+        dao.getAll().first().associate { it.mediaId to it.relativeDir }
+
     class FileHandle(val state: Flow<State?>) {
         val handle = state.map { it?.handle } // single emit
         val entry = state.map { it?.entry } // single emit
@@ -126,9 +127,13 @@ class TorrentMediaCacheEngine(
 
     inner class TorrentMediaCache(
         override val origin: Media,
-        override val metadata: MediaCacheMetadata, // 注意, 我们不能写 check 检查这些属性, 因为可能会有旧版本的数据
+        metadata: MediaCacheMetadata, // 注意, 我们不能写 check 检查这些属性, 因为可能会有旧版本的数据
         val fileHandle: FileHandle
     ) : MediaCache, SynchronizedObject() {
+        @Volatile
+        override var metadata: MediaCacheMetadata = metadata
+            internal set
+
         private val desiredState = MutableStateFlow(
             MediaCacheState.IN_PROGRESS,
         )
@@ -438,8 +443,8 @@ class TorrentMediaCacheEngine(
         val localFile = origin.resolveCompletedFromDataStore()
         if (localFile != null) {
             return LocalFileMediaCache(origin, metadata, localFile) {
-                @OptIn(DelicateCoroutinesApi::class)
-                GlobalScope.launch {
+                // Keep cleanup inside the storage lock until the files have been removed.
+                withContext(Dispatchers.IO_) {
                     // 如果想删除 LocalFileMediaCache 类型的缓存, 需要启动 torrent engine 删除.
                     // 启动后马上恢复这个缓存并删除, 这个操作需要保证 torrent engine 可用, 删除完成后释放 torrent engine 可用性.
                     @OptIn(EnsureTorrentEngineIsAccessible::class)
@@ -451,7 +456,7 @@ class TorrentMediaCacheEngine(
                                 fileHandle = getFileHandle(
                                     EncodedTorrentInfo.createRaw(data),
                                     metadata,
-                                    coroutineContext,
+                                    parentContext,
                                 ),
                             ).apply {
                                 resume()

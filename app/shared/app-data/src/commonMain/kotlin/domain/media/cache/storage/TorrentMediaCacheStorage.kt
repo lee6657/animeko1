@@ -16,12 +16,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.him188.ani.app.domain.media.cache.LocalFileMediaCache
 import me.him188.ani.app.domain.media.cache.MediaCache
 import me.him188.ani.app.domain.media.cache.engine.TorrentMediaCacheEngine
 import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
@@ -128,10 +130,22 @@ class TorrentMediaCacheStorage(
         metadata: MediaCacheMetadata,
         episodeMetadata: EpisodeMetadata,
         resume: Boolean
-    ): TorrentMediaCacheEngine.TorrentMediaCache {
+    ): MediaCache {
         return lock.withLock {
-            val cache = super.cache(media, metadata, episodeMetadata, false)
-            check(cache is TorrentMediaCacheEngine.TorrentMediaCache) { "Cache does not implement TorrentMediaCache." }
+            val existing = listFlow.value.firstOrNull { isSameMediaAndEpisode(it, media, metadata) }
+            if (existing != null) {
+                if (!metadata.autoCached && existing.metadata.autoCached) promoteToManual(existing)
+                return@withLock existing
+            }
+
+            // Startup restoration is asynchronous. An earlier manual download
+            // may already be on disk even when it is not in listFlow yet.
+            val persisted = metadataFlow.first().firstOrNull {
+                it.origin.mediaId == media.mediaId && it.metadata.subjectId == metadata.subjectId &&
+                        it.metadata.episodeId == metadata.episodeId && !it.metadata.autoCached
+            }
+            val cache = super.cache(media, persisted?.metadata ?: metadata, episodeMetadata, false)
+            check(cache is TorrentMediaCacheEngine.TorrentMediaCache)
 
             statSubscriptionScope.launch {
                 cache.subscribeStats(shareRatioLimitFlow)
@@ -143,6 +157,56 @@ class TorrentMediaCacheStorage(
                 it.resume()
             }
         }
+    }
+
+    private suspend fun promoteToManual(cache: MediaCache) {
+        val manual = cache.metadata.copy(autoCached = false)
+        store.updateData { list ->
+            list.filterNot { it.engine == engine.engineKey && isSameMediaAndEpisode(cache, it) } +
+                    MediaCacheSave(cache.origin, manual, engine.engineKey)
+        }
+        when (cache) {
+            is TorrentMediaCacheEngine.TorrentMediaCache -> cache.metadata = manual
+            is LocalFileMediaCache -> cache.metadata = manual
+        }
+    }
+
+    /** Closing the final file in a torrent can remove the entire directory. */
+    suspend fun playbackCacheGroups(): Map<String, List<MediaCache>> = lock.withLock {
+        playbackGroupsLocked()
+    }
+
+    private suspend fun playbackGroupsLocked(): Map<String, List<MediaCache>> {
+        val live = listFlow.value
+        if (live.none { it.metadata.autoCached }) return emptyMap()
+        val dirs = torrentEngine.cacheDirectories()
+        val saved = metadataFlow.first()
+        val owners = saved.groupBy { dirs[it.origin.mediaId] }
+        // Records missing a DAO entry may still own the same resource under another id.
+        val unknown = owners[null].orEmpty().mapTo(mutableSetOf()) { it.origin.download.uri }
+        return buildMap {
+            for ((dir, group) in live.groupBy { dirs[it.origin.mediaId] }) {
+                if (dir.isNullOrBlank()) continue
+                val records = owners[dir] ?: continue
+                if (records.size != group.size || records.any { !it.metadata.autoCached }) continue
+                if (group.all { cache ->
+                        cache.metadata.autoCached && !cache.isDeleted.value && cache.origin.download.uri !in unknown &&
+                                records.count { isSameMediaAndEpisode(cache, it) } == 1
+                    }) put(dir, group)
+            }
+        }
+    }
+
+    /** Revalidate identity and ownership after the caller's age/size calculations. */
+    suspend fun deletePlaybackGroup(caches: List<MediaCache>): Boolean = lock.withLock {
+        val group = playbackGroupsLocked().values.firstOrNull { live ->
+            live.size == caches.size && live.all { item -> caches.any { it === item } }
+        } ?: return@withLock false
+        group.all { cache -> super.deleteFirst { it === cache } }
+    }
+
+    override suspend fun deleteFirst(predicate: (MediaCache) -> Boolean): Boolean = lock.withLock {
+        super.deleteFirst(predicate)
     }
 
     override fun close() {

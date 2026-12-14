@@ -1223,6 +1223,24 @@
     <string name="subject_episode_video_settings_enable_regex_filter">启用正则弹幕过滤器</string>
     <string name="subject_episode_video_settings_manage_regex_filter">管理正则弹幕过滤器</string>
     <string name="subject_episode_video_settings_debug_mode">弹幕调试模式</string>
+
+    <string name="settings_playback_cache_video">视频存储</string>
+    <string name="settings_playback_cache_usage">播放缓存</string>
+    <string name="settings_playback_cache_manual">手动下载</string>
+    <string name="settings_playback_cache_enabled">自动清理播放缓存</string>
+    <string name="settings_playback_cache_limit">缓存上限</string>
+    <string name="settings_playback_cache_retention">缓存保留时间</string>
+    <string name="settings_playback_cache_forever">永久</string>
+    <string name="settings_playback_cache_day">1 天</string>
+    <string name="settings_playback_cache_days">%1$d 天</string>
+    <string name="settings_playback_cache_watched">看完后清理播放缓存</string>
+    <string name="settings_playback_cache_clear">清理播放缓存</string>
+    <string name="settings_playback_cache_clear_confirm">预计可释放 %1$s。手动下载和正在播放的视频会保留。</string>
+    <string name="settings_playback_cache_clearing">正在清理缓存…</string>
+    <string name="settings_playback_cache_empty">暂无可清理的播放缓存</string>
+    <string name="settings_playback_cache_cleared">已释放约 %1$s</string>
+    <string name="settings_playback_cache_failed">清理缓存失败</string>
+    <string name="settings_playback_cache_unavailable">无法读取存储用量</string>
 </resources>
 
 <!--@formatter:on-->

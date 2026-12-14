@@ -40,6 +40,7 @@ import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
 import me.him188.ani.app.domain.foundation.get
 import me.him188.ani.app.domain.media.cache.MediaCacheManager
 import me.him188.ani.app.domain.media.cache.engine.AlwaysUseTorrentEngineAccess
+import me.him188.ani.app.domain.media.cache.PlaybackCacheManager
 import me.him188.ani.app.domain.media.cache.engine.HttpMediaCacheEngine
 import me.him188.ani.app.domain.media.cache.engine.TorrentEngineAccess
 import me.him188.ani.app.domain.media.cache.storage.MediaSaveDirProvider
@@ -169,6 +170,7 @@ fun startIosApp(): AniIosApplication {
     }
 
     koin.get<TorrentManager>() // start sharing, connect to DHT now
+    koin.get<PlaybackCacheManager>().start()
 
     val aniNavigator = AniNavigator()
     val onBackPressedDispatcherOwner = SkikoOnBackPressedDispatcherOwner(
@@ -270,6 +272,9 @@ fun getIosModules(
     coroutineScope: CoroutineScope,
 ) = module {
     single<TorrentEngineAccess> { AlwaysUseTorrentEngineAccess }
+    single {
+        PlaybackCacheManager(get(), get<SettingsRepository>().mediaCacheSettings.flow, get(), coroutineScope)
+    }
 
     single<PermissionManager> {
         GrantedPermissionManager

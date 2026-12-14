@@ -9,6 +9,10 @@
 
 package me.him188.ani.app.domain.media.cache
 
+import kotlinx.coroutines.flow.flowOf
+import me.him188.ani.app.data.models.preference.MediaCacheSettings
+import me.him188.ani.app.domain.episode.GetEpisodeCollectionTypeUseCase
+
 import androidx.datastore.core.DataStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -35,9 +39,12 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -167,6 +174,81 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
     }
 
     @Test
+    fun `confirmation is rechecked against a later playback and never includes new entries`() = runTest {
+        val storage = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        val auto = mediaCacheMetadata().copy(autoCached = true)
+        val first = storage.cache(testMedia, auto, resume = false)
+        val manager = PlaybackCacheManager(
+            MediaCacheManagerImpl(listOf(storage), backgroundScope),
+            flowOf(MediaCacheSettings()),
+            GetEpisodeCollectionTypeUseCase { _, _, _ -> null },
+            backgroundScope,
+        )
+        val preview = manager.inspect()
+        assertEquals(1, preview.groups.size)
+        val player = Any()
+        manager.beginPlayback(player, 1, 1)
+        assertTrue(manager.inspect().groups.isEmpty())
+        manager.clear(preview)
+        assertFalse(first.isDeleted.value)
+        manager.endPlayback(player, false)
+        manager.clear(manager.inspect())
+        assertTrue(first.isDeleted.value)
+        val replacement = storage.cache(testMedia, auto, resume = false)
+        manager.clear(preview)
+        assertFalse(replacement.isDeleted.value)
+    }
+
+    @Test
+    fun `manual download claims existing playback cache and replay cannot downgrade it`() = runTest {
+        val storage = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        val auto = mediaCacheMetadata().copy(autoCached = true)
+        val cache = storage.cache(testMedia, auto, resume = false)
+        val candidate = storage.playbackCacheGroups().values.single()
+
+        assertSame(cache, storage.cache(testMedia, mediaCacheMetadata(), resume = false))
+        assertSame(cache, storage.cache(testMedia, auto, resume = false))
+        assertFalse(cache.metadata.autoCached)
+        assertFalse(metadataFlow.first().single().metadata.autoCached)
+        assertFalse(storage.deletePlaybackGroup(candidate))
+        assertFalse(cache.isDeleted.value)
+    }
+
+    @Test
+    fun `cleanup requires the entire pack and protects unrestored siblings`() = runTest {
+        val storage = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        val auto = mediaCacheMetadata().copy(autoCached = true)
+        val first = storage.cache(testMedia, auto, resume = false)
+        val candidate = storage.playbackCacheGroups().values.single()
+        val sibling = MediaCacheSave(testMedia, auto.copy(episodeId = "2"), CacheEngineKey)
+        metadataStore.updateData { it + sibling }
+        assertTrue(storage.playbackCacheGroups().isEmpty())
+        assertFalse(storage.deletePlaybackGroup(candidate))
+
+        val second = storage.cache(testMedia, sibling.metadata, resume = false)
+        assertEquals(2, storage.playbackCacheGroups().values.single().size)
+        assertFalse(storage.deletePlaybackGroup(listOf(first)))
+        storage.cache(testMedia, sibling.metadata.copy(autoCached = false), resume = false)
+        assertTrue(first.metadata.autoCached)
+        assertFalse(second.metadata.autoCached)
+        assertTrue(storage.playbackCacheGroups().isEmpty())
+        assertFalse(storage.deletePlaybackGroup(listOf(first, second)))
+    }
+
+    @Test
+    fun `cleanup removes automatic cache but not a newer replacement`() = runTest {
+        val storage = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        val auto = mediaCacheMetadata().copy(autoCached = true)
+        val first = storage.cache(testMedia, auto, resume = false)
+        assertTrue(storage.deletePlaybackGroup(listOf(first)))
+        assertTrue(storage.listFlow.first().isEmpty())
+        assertTrue(metadataFlow.first().isEmpty())
+        val second = storage.cache(testMedia, auto, resume = false)
+        assertFalse(storage.deletePlaybackGroup(listOf(first)))
+        assertSame(second, storage.listFlow.first().single())
+    }
+
+    @Test
     fun `create and delete`() = runTest {
         val storage = createStorage(
             createEngine(
@@ -184,6 +266,7 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
         }
         assertNotNull(torrentInfoDatabase.get(testMedia.mediaId))
 
+        assertIs<TorrentMediaCacheEngine.TorrentMediaCache>(cache)
         assertNotNull(cache.fileHandle.state.first()).run {
             assertNotNull(handle)
             assertNotNull(entry)
@@ -292,6 +375,7 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
 
         val cache = storage.cache(testMedia, mediaCacheMetadata(), resume = false)
 
+        assertIs<TorrentMediaCacheEngine.TorrentMediaCache>(cache)
         assertNotNull(cache.fileHandle.state.first()).run {
             assertNotNull(handle)
         }

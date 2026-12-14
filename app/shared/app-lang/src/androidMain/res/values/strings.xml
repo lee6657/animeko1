@@ -1183,6 +1183,24 @@
     <string name="subject_episode_video_settings_enable_regex_filter">Enable regex danmaku filters</string>
     <string name="subject_episode_video_settings_manage_regex_filter">Manage regex danmaku filters</string>
     <string name="subject_episode_video_settings_debug_mode">Danmaku debug mode</string>
+
+    <string name="settings_playback_cache_video">Video storage</string>
+    <string name="settings_playback_cache_usage">Playback cache</string>
+    <string name="settings_playback_cache_manual">Manual downloads</string>
+    <string name="settings_playback_cache_enabled">Clear playback cache automatically</string>
+    <string name="settings_playback_cache_limit">Cache limit</string>
+    <string name="settings_playback_cache_retention">Keep cache for</string>
+    <string name="settings_playback_cache_forever">Forever</string>
+    <string name="settings_playback_cache_day">1 day</string>
+    <string name="settings_playback_cache_days">%1$d days</string>
+    <string name="settings_playback_cache_watched">Clear cache after watching</string>
+    <string name="settings_playback_cache_clear">Clear playback cache</string>
+    <string name="settings_playback_cache_clear_confirm">Free up about %1$s? Manual downloads and videos currently playing will be kept.</string>
+    <string name="settings_playback_cache_clearing">Clearing cache…</string>
+    <string name="settings_playback_cache_empty">No playback cache to clear</string>
+    <string name="settings_playback_cache_cleared">Freed about %1$s</string>
+    <string name="settings_playback_cache_failed">Could not clear cache</string>
+    <string name="settings_playback_cache_unavailable">Could not read storage usage</string>
 </resources>
 
 <!--@formatter:on-->

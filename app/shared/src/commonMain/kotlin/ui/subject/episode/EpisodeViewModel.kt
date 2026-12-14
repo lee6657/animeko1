@@ -83,6 +83,7 @@ import me.him188.ani.app.domain.episode.mediaSelectorFlow
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
 import me.him188.ani.app.domain.media.cache.MediaCacheManager
+import me.him188.ani.app.domain.media.cache.PlaybackCacheManager
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.media.fetch.MediaSourceResultsFilterer
 import me.him188.ani.app.domain.media.resolver.MediaResolver
@@ -93,8 +94,10 @@ import me.him188.ani.app.domain.player.CacheProgressProvider
 import me.him188.ani.app.domain.player.extension.AnalyticsExtension
 import me.him188.ani.app.domain.player.extension.AutoSelectExtension
 import me.him188.ani.app.domain.player.extension.CacheOnBtPlayExtension
+import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.MarkAsWatchedExtension
 import me.him188.ani.app.domain.player.extension.ObserveWebMediaSourcePreferenceExtension
+import me.him188.ani.app.domain.player.extension.PlaybackCacheExtension
 import me.him188.ani.app.domain.player.extension.RememberPlayProgressExtension
 import me.him188.ani.app.domain.player.extension.SaveMediaPreferenceExtension
 import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtension
@@ -274,10 +277,15 @@ class EpisodeViewModel(
     val player: MediampPlayer =
         playerStateFactory.create(context, backgroundScope.coroutineContext)
 
+    private val playbackCache = koin.getOrNull<PlaybackCacheManager>()?.let {
+        PlaybackCacheExtension(it, subjectId, player)
+    }
+
     @OptIn(UnsafeEpisodeSessionApi::class)
     private val fetchPlayState = EpisodeFetchSelectPlayState(
         subjectId, initialEpisodeId, player, backgroundScope,
-        extensions = listOf(
+        extensions = listOfNotNull(
+            playbackCache?.let { extension -> EpisodePlayerExtensionFactory { _, _ -> extension } },
             AnalyticsExtension,
             RememberPlayProgressExtension,
             MarkAsWatchedExtension,
@@ -1010,9 +1018,13 @@ class EpisodeViewModel(
         turnstileState.cancel()
         webCaptchaCoordinator.cancelAutoResolutionRequests()
         backgroundScope.launch(NonCancellable + CoroutineName("EpisodeViewModel#onCleared")) {
-            fetchPlayState.onClose()
-            withContext(Dispatchers.Main) {
-                player.stopPlayback()
+            try {
+                fetchPlayState.onClose()
+            } finally {
+                withContext(Dispatchers.Main) {
+                    player.stopPlayback()
+                }
+                playbackCache?.onPlayerStopped()
             }
         }
     }
