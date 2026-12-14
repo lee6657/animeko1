@@ -11,15 +11,20 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
 
 internal expect val installedIpaBuild: Long?
 
 /** Personal sideload builds use the iPhone workflow sequence, not upstream's version.name. */
 object IosUpdates {
     const val repository = "lee6657/animeko1"
-    const val buildsUrl = "https://github.com/$repository/actions/workflows/ios-ipa.yml"
-    private const val api = "https://api.github.com/repos/$repository/actions"
+    const val buildsUrl = "https://github.com/$repository/releases"
+    private const val api = "https://api.github.com/repos/$repository"
+    private const val filename = "Animeko.ipa"
+    private val buildTag = Regex("ios-([1-9][0-9]*)-[0-9a-f]{7}")
     val enabled get() = installedIpaBuild != null
     val buildNumber get() = installedIpaBuild ?: 0L
     private val json = Json { ignoreUnknownKeys = true }
@@ -32,45 +37,41 @@ object IosUpdates {
     }
 
     internal suspend fun check(installed: Long, fetch: suspend (String) -> String): NewVersion? {
-        val runs = json.decodeFromString<Runs>(
-            fetch("workflows/ios-ipa.yml/runs?status=success&per_page=10"),
-        ).runs
-        val candidates = runs.filter {
-            it.number > installed && it.conclusion == "success" &&
-                it.owner?.fullName == repository && (it.event == "push" || it.event == "workflow_dispatch")
-        }.sortedByDescending { it.number }
+        val releases = json.decodeFromString<List<JsonElement>>(fetch("releases?per_page=100"))
+        val (number, release) = releases.mapNotNull { entry ->
+            val release = try {
+                json.decodeFromJsonElement<Release>(entry)
+            } catch (_: SerializationException) {
+                return@mapNotNull null
+            }
+            if (release.draft || release.prerelease) return@mapNotNull null
+            val number = buildTag.matchEntire(release.tag)?.groupValues?.get(1)?.toLongOrNull()
+                ?: return@mapNotNull null
+            if (number <= installed || release.assets.none { it.isIpa }) return@mapNotNull null
+            number to release
+        }.maxByOrNull { it.first } ?: return null
 
-        for (run in candidates.take(3)) {
-            val artifact = json.decodeFromString<Artifacts>(fetch("runs/${run.id}/artifacts"))
-                .artifacts.firstOrNull { it.name == "Animeko-iPhone" && !it.expired } ?: continue
-            val name = "iOS #${run.number}"
-            val date = run.date.substringBefore('T')
-            val url = "https://github.com/$repository/actions/runs/${run.id}/artifacts/${artifact.id}"
-            return NewVersion(name, listOf(Changelog(name, date, run.title)), listOf(url), date)
-        }
-        return null
+        val name = "iOS #$number"
+        val date = release.publishedAt.orEmpty().substringBefore('T')
+        val notes = release.body?.trim().orEmpty().ifBlank { release.name ?: name }
+        // Only the validated tag varies; never follow an asset URL from the response.
+        val url = "$buildsUrl/download/${release.tag}/$filename"
+        return NewVersion(name, listOf(Changelog(name, date, notes)), listOf(url), date)
     }
 
     @Serializable
-    private class Runs(@SerialName("workflow_runs") val runs: List<Run>)
-
-    @Serializable
-    private class Run(
-        val id: Long,
-        @SerialName("run_number") val number: Long,
-        val conclusion: String?,
-        val event: String,
-        @SerialName("head_repository") val owner: Repository?,
-        @SerialName("display_title") val title: String,
-        @SerialName("updated_at") val date: String,
+    private class Release(
+        @SerialName("tag_name") val tag: String,
+        val draft: Boolean,
+        val prerelease: Boolean,
+        val assets: List<Asset>,
+        val name: String? = null,
+        val body: String? = null,
+        @SerialName("published_at") val publishedAt: String? = null,
     )
 
     @Serializable
-    private class Repository(@SerialName("full_name") val fullName: String)
-
-    @Serializable
-    private class Artifacts(val artifacts: List<Artifact>)
-
-    @Serializable
-    private class Artifact(val id: Long, val name: String, val expired: Boolean)
+    private class Asset(val name: String, val state: String, val size: Long) {
+        val isIpa get() = name == filename && state == "uploaded" && size > 0
+    }
 }

@@ -2,7 +2,7 @@ name: iPhone IPA
 
 on:
   push:
-    branches: [feature/ios-web-verification, feature/ios-local-bt, feature/ios-mkv, feature/ios-auto-player]
+    branches: [feature/ios-web-verification, feature/ios-local-bt, feature/ios-mkv, feature/ios-auto-player, feature/ios-ipa]
     paths:
       - .github/workflows/ios-ipa.yml
       - app/**
@@ -15,9 +15,46 @@ permissions:
   contents: read
 
 jobs:
+  resume-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libssl-dev
+      - uses: actions/cache@v4
+        id: linux-sdk
+        with:
+          path: ${{ runner.temp }}/lt-sdk
+          key: libtorrent-linux-24.04-${{ hashFiles('torrent/anitorrent/ios/libtorrent-version.sh') }}
+      - name: Build matching native test SDK
+        if: steps.linux-sdk.outputs.cache-hit != 'true'
+        run: |
+          source torrent/anitorrent/ios/libtorrent-version.sh
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o source.tar.gz "$lt_url"
+          echo "$lt_sha256  source.tar.gz" | sha256sum --check
+          tar -xzf source.tar.gz
+          cmake -S "$lt_source" -B lt-build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/lt-sdk"
+          cmake --build lt-build --parallel 3
+          cmake --install lt-build
+      - name: Check torrent resume and fallback
+        working-directory: torrent/anitorrent/ios
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/tests" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/lt-sdk" -DCMAKE_CXX_STANDARD=17
+          cmake --build "$RUNNER_TEMP/tests"
+          timeout 120 "$RUNNER_TEMP/tests/fastresume-test"
+
   ipa:
     runs-on: macos-15-intel
     timeout-minutes: 180
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +64,15 @@ jobs:
           distribution: jetbrains
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check system TLS trust and hostname verification
+        working-directory: torrent/anitorrent/ios
+        timeout-minutes: 3
+        run: |
+          ssl=$(brew --prefix openssl@3)
+          clang++ -std=c++17 -DTORRENT_USE_OPENSSL -I"$ssl/include" -L"$ssl/lib" \
+            tracker_tls.cpp tracker_tls_test.cpp -framework Security -framework CoreFoundation \
+            -lssl -lcrypto -o "$RUNNER_TEMP/tracker-tls-test"
+          "$RUNNER_TEMP/tracker-tls-test"
       - name: Configure iOS build
         id: ios
         run: |
@@ -51,7 +97,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: torrent/anitorrent/build/iosArm64/sdk
-          key: libtorrent-arm64-${{ steps.ios.outputs.sdk }}-${{ hashFiles('torrent/anitorrent/ios/build.sh') }}
+          key: libtorrent-arm64-${{ steps.ios.outputs.sdk }}-${{ hashFiles('torrent/anitorrent/ios/build.sh', 'torrent/anitorrent/ios/libtorrent-version.sh') }}
       - name: Build iPhone libtorrent SDK
         if: steps.bt.outputs.cache-hit != 'true'
         run: bash torrent/anitorrent/ios/build.sh --dependencies
@@ -72,6 +118,7 @@ jobs:
       - name: Build iPhone IPA for sideloading
         run: ./gradlew :app:ios:buildDebugIpa --no-configuration-cache --stacktrace
       - name: Check IPA
+        id: package
         run: |
           ipa=app/ios/build/archives/debug/Animeko.ipa
           unzip -tq "$ipa"
@@ -81,9 +128,58 @@ jobs:
           /usr/bin/lipo "$app/$exe" -verify_arch arm64
           test "$(/usr/libexec/PlistBuddy -c 'Print AniIpaBuild' "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          echo "sha256=$(shasum -a 256 "$ipa" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: Animeko-iPhone
           path: app/ios/build/archives/debug/Animeko.ipa
           if-no-files-found: error
           compression-level: 0
+
+  publish:
+    needs: [resume-test, ipa]
+    if: github.repository == 'lee6657/animeko1' && github.ref == 'refs/heads/feature/ios-ipa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: publish-animeko-iphone
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Animeko-iPhone
+      - name: Publish verified IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_SHA: ${{ needs.ipa.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED_SHA  Animeko.ipa" | sha256sum --check
+          tag="ios-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:7}"
+          # An older, slower run must never supersede a newer release.
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded commit $GITHUB_SHA"
+            exit 0
+          fi
+          notes=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')
+          printf '%s\n\n%s\n\n[源码](https://github.com/%s/tree/%s) · [构建记录](https://github.com/%s/actions/runs/%s)\n\nSHA-256: `%s`\n' \
+            "$notes" 'iPhone 自签版。下载 Animeko.ipa 后，使用自己的签名工具安装。' \
+            "$GH_REPO" "$GITHUB_SHA" "$GH_REPO" "$GITHUB_RUN_ID" "$EXPECTED_SHA" > release-notes.md
+
+          if existing=$(gh release view "$tag" --json isDraft,targetCommitish); then
+            if [[ $(jq -r .isDraft <<< "$existing") == false ]]; then
+              echo "Already published $tag"
+              exit 0
+            fi
+            test "$(jq -r .targetCommitish <<< "$existing")" = "$GITHUB_SHA"
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "Animeko iOS #$GITHUB_RUN_NUMBER" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" Animeko.ipa --clobber
+          digest=$(gh release view "$tag" --json assets --jq '.assets[] | select(.name=="Animeko.ipa" and .state=="uploaded") | .digest')
+          test "$digest" = "sha256:$EXPECTED_SHA"
+          gh release edit "$tag" --draft=false --latest

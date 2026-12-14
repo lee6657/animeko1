@@ -5,6 +5,7 @@ package me.him188.ani.app.torrent.anitorrent
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -19,6 +20,8 @@ import me.him188.ani.bt.*
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.io.SystemPath
 import me.him188.ani.utils.logging.error
+import platform.Foundation.NSNotificationCenter
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 
@@ -39,7 +42,7 @@ private class IosDownloader(
     config: TorrentDownloaderConfig,
     context: CoroutineContext,
 ) : AnitorrentTorrentDownloader<IosHandle, AddInfo>(directory, http, context) {
-    override val native = IosSession { id -> dispatchToSession(id) { it.onTorrentRemoved() } }
+    override val native = IosSession(scope) { id -> dispatchToSession(id) { it.onTorrentRemoved() } }
 
     init {
         try {
@@ -49,6 +52,10 @@ private class IosDownloader(
             throw e
         }
         scope.launch(Dispatchers.IO_) {
+            val center = NSNotificationCenter.defaultCenter
+            val observer = center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, null) {
+                native.requestSave()
+            }
             try {
                 while (isActive) {
                     for (session in openSessions.value.values) {
@@ -65,6 +72,7 @@ private class IosDownloader(
                     delay(300)
                 }
             } finally {
+                center.removeObserver(observer)
                 native.close()
             }
         }
@@ -74,13 +82,13 @@ private class IosDownloader(
 private class AddInfo : TorrentAddInfo {
     var magnet: String? = null
     var file: String? = null
+    var resume: String? = null
     override fun setMagnetUri(uri: String) { magnet = uri }
     override fun setTorrentFilePath(absolutePath: String) { file = absolutePath }
-    // Recheck the file on disk rather than trusting a stale fastresume bitmap.
-    override fun setResumeDataPath(absolutePath: String) = Unit
+    override fun setResumeDataPath(absolutePath: String) { resume = absolutePath }
 }
 
-private class IosSession(val onRemoved: (Long) -> Unit) :
+private class IosSession(private val scope: CoroutineScope, val onRemoved: (Long) -> Unit) :
     SynchronizedObject(), TorrentManagerSession<IosHandle, AddInfo> {
     private var engine: COpaquePointer? = checkNotNull(ani_create()) { "Cannot start libtorrent" }
     private val handles = mutableMapOf<Long, IosHandle>()
@@ -94,7 +102,7 @@ private class IosSession(val onRemoved: (Long) -> Unit) :
     override fun createTorrentAddInfo() = AddInfo()
 
     override fun startDownload(handle: IosHandle, addInfo: AddInfo, saveDir: Path) = use { ptr ->
-        check(ani_add(ptr, handle.id, addInfo.magnet, addInfo.file, saveDir.toString(), null) != 0) {
+        check(ani_add(ptr, handle.id, addInfo.magnet, addInfo.file, saveDir.toString(), addInfo.resume) != 0) {
             ani_error(ptr)?.toKString() ?: "Failed to start torrent"
         }
         handles[handle.id] = handle
@@ -102,12 +110,24 @@ private class IosSession(val onRemoved: (Long) -> Unit) :
     }
 
     override fun releaseHandle(handle: IosHandle) {
-        synchronized(this) {
-            handle.valid = false
-            handles.remove(handle.id)
-            engine?.let { ani_remove(it, handle.id) }
+        handle.valid = false
+        // The common session waits for onRemoved before allowing cache deletion.
+        scope.launch(Dispatchers.IO_) {
+            synchronized(this@IosSession) {
+                handles.remove(handle.id)
+                engine?.let { ani_remove(it, handle.id) }
+            }
+        }.invokeOnCompletion { onRemoved(handle.id) }
+    }
+
+    fun requestSave(id: Long? = null) {
+        scope.launch(Dispatchers.IO_) {
+            synchronized(this@IosSession) {
+                val ptr = engine ?: return@synchronized
+                if (id == null) handles.keys.forEach { ani_save(ptr, it) }
+                else if (id in handles) ani_save(ptr, id)
+            }
         }
-        onRemoved(handle.id)
     }
 
     override fun resume() = Unit // Started unpaused.
@@ -158,7 +178,7 @@ private class IosHandle(private val session: IosSession, override val id: Long) 
     override val isValid get() = valid
     override fun getState() = state
     override fun postStatusUpdates() = Unit // Polled with the piece bitmap.
-    override fun postSaveResume() = session.use { ani_save(it, id) }
+    override fun postSaveResume() = session.requestSave(id)
     override fun resume() = session.use { ani_resume(it, id) }
     override fun setFilePriority(index: Int, priority: FilePriority) = session.use {
         val value = when (priority) {

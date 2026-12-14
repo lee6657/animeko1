@@ -6,37 +6,56 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class IosUpdatesTest {
-    private fun runInfo(id: Long, event: String = "push", status: String = "success") = """
-        {"id":$id,"run_number":$id,"event":"$event","conclusion":"$status",
-         "head_repository":{"full_name":"lee6657/animeko1"},"updated_at":"2026-12-13T10:00:00Z",
-         "display_title":"Test build $id","html_url":"https://example.org/untrusted"}
+    private fun release(
+        tag: String,
+        draft: Boolean = false,
+        prerelease: Boolean = false,
+        filename: String = "Animeko.ipa",
+        state: String = "uploaded",
+        size: Long = 12345,
+        body: String? = null,
+    ) = """
+        {"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,
+         "name":"Build $tag","body":${body?.let { "\"$it\"" } ?: "null"},"published_at":"2026-12-13T10:00:00Z",
+         "assets":[{"name":"$filename","state":"$state","size":$size,
+                    "browser_download_url":"https://example.org/untrusted"}]}
     """.trimIndent()
 
+    private suspend fun checkUpdates(installed: Long, vararg releases: String) = IosUpdates.check(installed) { path ->
+        assertEquals("releases?per_page=100", path)
+        releases.joinToString(prefix = "[", postfix = "]")
+    }
+
     @Test
-    fun skipsUntrustedRunsAndExpiredArtifacts() = runTest {
-        val version = IosUpdates.check(5) { path ->
-            when (path) {
-                "workflows/ios-ipa.yml/runs?status=success&per_page=10" -> """
-                    {"workflow_runs":[${runInfo(10, "pull_request")},${runInfo(9, status = "failure")},
-                    ${runInfo(8).replace("lee6657", "other")},${runInfo(7)},${runInfo(6, "workflow_dispatch")}]}
-                """
-                "runs/7/artifacts" -> """{"artifacts":[{"id":1,"name":"Animeko-iPhone","expired":true}]}"""
-                "runs/6/artifacts" -> """{"artifacts":[{"id":16682090957,"name":"Animeko-iPhone","expired":false}]}"""
-                else -> error(path)
-            }
-        }
-        assertEquals("iOS #6", version?.name)
+    fun latestBuildUsesDirectIpaUrlFromFixedRepository() = runTest {
+        val version = checkUpdates(
+            5, release("ios-9-aaadf0e"), release("ios-10-f5df9ff", body = "- MKV support"), release("ios-8-00acaf0"),
+        )
+        assertEquals("iOS #10", version?.name)
+        assertEquals("2026-12-13", version?.publishedAt)
+        assertEquals(listOf("MKV support"), version?.majorChanges)
         assertEquals(
-            "https://github.com/lee6657/animeko1/actions/runs/6/artifacts/16682090957",
+            "https://github.com/lee6657/animeko1/releases/download/ios-10-f5df9ff/Animeko.ipa",
             version?.downloadUrlAlternatives?.single(),
         )
     }
 
     @Test
+    fun skipsUnavailableAndUnrelatedReleasesAndFallsBackToTitle() = runTest {
+        val version = checkUpdates(
+            5, release("ios-11-f5df9ff", draft = true), release("ios-10-f5df9ff", prerelease = true),
+            release("ios-9-f5df9ff", filename = "Animeko.ipa.zip"), release("ios-8-f5df9ff", size = 0),
+            release("ios-7-f5df9ff", state = "starter"), release("ios-6-f5df9ff"),
+            release("v6.0.0"), release("ios-99-f5df9ff/extra"), release("ios-12345678901234567890123-f5df9ff"),
+            """{"tag_name":"ios-12-1234567","assets":[]}""",
+        )
+        assertEquals("iOS #6", version?.name)
+        assertEquals(listOf("Build ios-6-f5df9ff"), version?.majorChanges)
+    }
+
+    @Test
     fun doesNotOfferTheInstalledBuildOrOlderOnes() = runTest {
-        assertNull(IosUpdates.check(6) { path ->
-            check(path.startsWith("workflows/"))
-            """{"workflow_runs":[${runInfo(6)},${runInfo(5)}]}"""
-        })
+        assertNull(checkUpdates(6, release("ios-6-f5df9ff"), release("ios-5-f5df9ff")))
+        assertNull(checkUpdates(6))
     }
 }
